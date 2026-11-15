@@ -448,7 +448,12 @@ button.small { min-height: 36px; padding: 6px 16px; }
 .auth-page { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); min-height: 100vh; min-height: 100dvh; }
 .auth-art { position: relative; overflow: hidden; background: radial-gradient(120% 80% at 70% 20%, #fbe2d1 0, transparent 55%), var(--ivory); color: var(--ink); border-right: 1px solid var(--line); }
 .auth-art .hero-art { position: absolute; left: 6%; right: 6%; bottom: 0; }
-.auth-art-copy { position: relative; display: flex; flex-direction: column; gap: 18px; padding: 40px 48px; }
+/* Keep the skyline below the headline on wide-but-short screens (it used to overlap the tagline). */
+@media (min-width: 961px) {
+  .auth-art .hero-art { max-height: 56%; display: flex; align-items: flex-end; }
+  .auth-art .hero-art img { max-height: 100%; width: 100%; object-fit: contain; object-position: bottom; }
+}
+.auth-art-copy { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 18px; padding: 40px 48px; }
 .auth-art-title { margin: 28px 0 0; font: 700 clamp(46px, 5.6vw, 88px)/0.9 var(--sans); letter-spacing: -0.055em; }
 .auth-art-title em { display: block; font: italic 400 1.02em/0.95 var(--serif); letter-spacing: -0.02em; color: var(--violet); }
 .auth-art-sub { margin: 0; max-width: 36ch; color: var(--text-2); font-size: 15px; }

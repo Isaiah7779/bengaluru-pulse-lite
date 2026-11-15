@@ -84,6 +84,31 @@ test("an expired session returns to the sign-in screen", async () => {
   expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
 });
 
+test("a sleeping server shows a retry card instead of an endless skeleton", async () => {
+  jest.useFakeTimers();
+  try {
+    setToken("t");
+    // Like a cold-starting backend: the request only ends when the app aborts it.
+    global.fetch = jest.fn(
+      (url, opts = {}) =>
+        new Promise((_, reject) => {
+          const abort = () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          if (opts.signal?.aborted) abort();
+          else opts.signal?.addEventListener("abort", abort);
+        })
+    );
+    render(<App />);
+    expect(screen.getByLabelText("Loading your account")).toBeInTheDocument();
+    await act(async () => {
+      jest.advanceTimersByTime(45000);
+    });
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.getByText(/server is waking up/i)).toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test("api client surfaces the server's safe error message", async () => {
   respond({ "/v1/routes": [503, { error: { code: "routing_engine_unavailable", message: "Routing engine unreachable" } }] });
   await expect(api("/v1/routes")).rejects.toMatchObject({ status: 503, code: "routing_engine_unavailable", message: "Routing engine unreachable" });

@@ -17,6 +17,8 @@ export function passwordProblems(pw) {
   return problems;
 }
 
+const PROFILE_TIMEOUT_MS = 45000;
+
 export function AuthProvider({ children }) {
   const mode = firebaseEnabled ? "firebase" : "legacy";
   const [state, setState] = useState(() => ({
@@ -31,14 +33,22 @@ export function AuthProvider({ children }) {
 
   // ---- shared: load the backend profile for the current credentials ----------------
   const loadProfile = useCallback(async () => {
+    // The backend runs on a free host that sleeps when idle; waking it can take a minute.
+    // Without a deadline the sign-in card would stay a skeleton forever.
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), PROFILE_TIMEOUT_MS);
     try {
-      const user = await api("/v1/auth/me");
+      const user = await api("/v1/auth/me", { signal: ctrl.signal });
       set({ status: "ready", user, error: null });
     } catch (err) {
-      if (err instanceof ApiError && err.code === "account_link_required") set({ status: "link", user: null, error: null });
+      if (err && err.name === "AbortError")
+        set({ status: "error", user: null, error: "The server is waking up (it sleeps when nobody has used it for a while). Wait about a minute, then tap Try again." });
+      else if (err instanceof ApiError && err.code === "account_link_required") set({ status: "link", user: null, error: null });
       else if (err instanceof ApiError && err.code === "email_not_verified") set({ status: "unverified", user: null });
       else if (err instanceof ApiError && err.status === 401) set({ status: "signedOut", user: null, error: err.message });
       else set({ status: "error", user: null, error: err.message });
+    } finally {
+      clearTimeout(timer);
     }
   }, [set]);
 
