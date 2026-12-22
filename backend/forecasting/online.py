@@ -112,6 +112,20 @@ def log_forecasts(session: Session, now: Optional[datetime] = None) -> Dict[str,
     versions = baseline_versions(session)
     stats = {"segments_forecast": 0, "segments_without_fresh_obs": 0, "logged": 0, "already_logged": 0, "skipped_no_history": 0}
     segments = session.scalars(select(TrafficSegment.id).where(TrafficSegment.active.is_(True))).all()
+    # Forecasts already logged for this origin's targets, in one query.
+    targets = [origin + timedelta(minutes=m) for m in HORIZONS_MIN]
+    existing = {
+        (mv_id, seg_id, as_utc(target), minutes)
+        for mv_id, seg_id, target, minutes in session.execute(
+            select(
+                PredictionRecord.model_version_id, PredictionRecord.segment_id,
+                PredictionRecord.target_time, PredictionRecord.horizon_minutes,
+            ).where(
+                PredictionRecord.model_version_id.in_(list(versions.values())),
+                PredictionRecord.target_time.in_(targets),
+            )
+        ).all()
+    }
     for seg_id in segments:
         # Only observations that exist at forecast time: strictly before `now`.
         history = segment_series(session, seg_id, origin - HISTORY, now + timedelta(microseconds=1))
@@ -125,13 +139,7 @@ def log_forecasts(session: Session, now: Optional[datetime] = None) -> Dict[str,
                 if value is None:
                     stats["skipped_no_history"] += 1
                     continue
-                exists = session.scalar(
-                    select(PredictionRecord.id).where(
-                        PredictionRecord.model_version_id == versions[name], PredictionRecord.segment_id == seg_id,
-                        PredictionRecord.target_time == target, PredictionRecord.horizon_minutes == minutes,
-                    )
-                )
-                if exists:
+                if (versions[name], seg_id, target, minutes) in existing:
                     stats["already_logged"] += 1
                     continue
                 session.add(PredictionRecord(
@@ -144,22 +152,37 @@ def log_forecasts(session: Session, now: Optional[datetime] = None) -> Dict[str,
 
 
 def resolve_actuals(session: Session, now: Optional[datetime] = None) -> Dict[str, int]:
-    """Attach observed values to forecasts whose target bucket has ended."""
+    """Attach observed values to forecasts whose target bucket has ended.
+
+    Only forecasts still inside the resolution window are checked: once a target
+    bucket is older than ``MISSING_AFTER`` it can never gain observations
+    (observation time is fetch time), so the report counts it as missing.
+    Re-checking those every sweep made the collector slower each day until the
+    GitHub Actions job hit its timeout. Observations are read with one query per
+    segment for the whole window instead of one query per forecast.
+    """
 
     now = as_utc(now or datetime.now(timezone.utc))
+    oldest = now - STEP - MISSING_AFTER - STEP
     pending = session.scalars(
-        select(PredictionRecord).where(PredictionRecord.actual_value.is_(None), PredictionRecord.target_time <= now - STEP)
+        select(PredictionRecord).where(
+            PredictionRecord.actual_value.is_(None),
+            PredictionRecord.target_time <= now - STEP,
+            PredictionRecord.target_time >= oldest,
+        )
     ).all()
-    cache: Dict[Tuple[int, datetime], Optional[float]] = {}
-    resolved = 0
+    by_segment: Dict[int, List[PredictionRecord]] = defaultdict(list)
     for rec in pending:
-        target = as_utc(rec.target_time)
-        key = (rec.segment_id, target)
-        if key not in cache:
-            cache[key] = segment_series(session, rec.segment_id, target, target + STEP).get(target)
-        if cache[key] is not None:
-            rec.actual_value = round(cache[key], 5)
-            resolved += 1
+        by_segment[rec.segment_id].append(rec)
+    resolved = 0
+    for seg_id, recs in by_segment.items():
+        targets = [as_utc(r.target_time) for r in recs]
+        series = segment_series(session, seg_id, min(targets), max(targets) + STEP)
+        for rec, target in zip(recs, targets):
+            value = series.get(target)
+            if value is not None:
+                rec.actual_value = round(value, 5)
+                resolved += 1
     session.flush()
     return {"pending_checked": len(pending), "resolved": resolved}
 

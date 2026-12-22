@@ -147,3 +147,52 @@ def test_admin_endpoint_requires_admin(client, user_headers, admin_headers):
     assert client.get("/v1/admin/forecast/online", headers=user_headers).status_code == 403
     body = client.get("/v1/admin/forecast/online", headers=admin_headers).json()
     assert body["kind"].startswith("prospective") and body["forecasts_logged"] == 0
+
+
+def test_resolve_skips_forecasts_past_the_missing_window():
+    """Forecasts whose target can no longer gain observations are not re-checked
+    every sweep (that made the scheduled collector slower each day)."""
+
+    add_segment_with_observations(T0, T0 + timedelta(hours=1))
+    with session_scope() as s:
+        versions = online.baseline_versions(s)
+        old_target = T0 + timedelta(hours=2)  # never observed
+        s.add(PredictionRecord(model_version_id=versions["persistence"], segment_id=1, made_at=T0,
+                               target_time=old_target, horizon_minutes=120, predicted_value=0.5))
+    with session_scope() as s:
+        assert resolve_actuals(s, old_target + online.STEP)["pending_checked"] == 1
+        far_later = old_target + online.STEP + online.MISSING_AFTER + timedelta(hours=1)
+        assert resolve_actuals(s, far_later)["pending_checked"] == 0
+        rep = report(s, far_later)
+    assert rep["candidates"]["persistence"]["120m"]["missing_actual"] == 1
+
+
+def test_run_once_stores_weather_and_incidents_before_forecast_logging(monkeypatch):
+    from core.settings import get_settings
+    from traffic import collector
+
+    order = []
+
+    async def fake_flow(settings, tomtom=None):
+        order.append("flow")
+        return {"stored": 1}
+
+    async def fake_weather(settings, provider=None):
+        order.append("weather")
+        return {"stored": 1}
+
+    async def fake_incidents(settings, tomtom=None):
+        order.append("incidents")
+        return {"stored": 0}
+
+    def fake_cycle(now=None):
+        order.append("forecast_logging")
+        return {"resolved": {}, "logged": {}}
+
+    monkeypatch.setattr(collector, "collect_flow", fake_flow)
+    monkeypatch.setattr(collector, "collect_weather", fake_weather)
+    monkeypatch.setattr(collector, "collect_incidents", fake_incidents)
+    monkeypatch.setattr(online, "run_cycle", fake_cycle)
+    results = asyncio.run(collector.run_once(get_settings()))
+    assert order == ["flow", "weather", "incidents", "forecast_logging"]
+    assert set(results) == {"flow", "weather", "incidents", "forecast_logging"}

@@ -110,6 +110,7 @@ function SignInForm({ view, setView }) {
           {busy ? <span className="spinner" aria-hidden="true" /> : null}
           {resetting ? "Send reset link" : registering ? "Create account" : "Sign in"}
         </button>
+        {busy && auth.waking && <WakingNote />}
         <Messages error={error || (!registering && !resetting ? auth.error : null)} info={info} />
       </form>
 
@@ -223,6 +224,14 @@ function LinkAccount() {
   );
 }
 
+function WakingNote() {
+  return (
+    <p className="hint" role="status">
+      Waking the server. It sleeps when nobody has used it for a while, so this can take up to a minute.
+    </p>
+  );
+}
+
 function AuthError() {
   const auth = useAuth();
   return (
@@ -246,7 +255,13 @@ export default function AuthScreen() {
   const auth = useAuth();
   const [view, setView] = useState("signin");
   let body;
-  if (auth.status === "loading") body = <div className="skeleton" style={{ height: 240 }} aria-label="Loading your account" />;
+  if (auth.status === "loading")
+    body = (
+      <>
+        <div className="skeleton" style={{ height: 240 }} aria-label="Loading your account" />
+        {auth.waking && <WakingNote />}
+      </>
+    );
   else if (auth.status === "unverified") body = <VerifyEmail />;
   else if (auth.status === "link") body = <LinkAccount />;
   else if (auth.status === "error") body = <AuthError />;

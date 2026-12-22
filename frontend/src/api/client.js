@@ -44,6 +44,48 @@ async function currentToken(forceRefresh) {
   return getToken();
 }
 
+// The backend runs on a free host that sleeps when idle. While it wakes (up to about a
+// minute), the host answers with its own "loading" page, which has no CORS headers, so the
+// browser reports a network error straight away rather than waiting.
+// A 502/503/504 without the API's own JSON error (code "http_5xx") is the host, not the API.
+const WAKE_RETRY_CODES = new Set(["network_error", "http_502", "http_503", "http_504"]);
+export function isWakingError(err) {
+  return err instanceof ApiError && WAKE_RETRY_CODES.has(err.code);
+}
+
+function pause(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      clearTimeout(timer);
+      reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort);
+  });
+}
+
+/**
+ * Like api(), but keeps trying while the server is waking up from sleep: every
+ * `intervalMs` until `deadlineMs` has passed, calling `onWaiting()` before each wait.
+ * Other errors (wrong password, validation, ...) are thrown at once.
+ */
+export async function apiWhileWaking(path, options = {}, { deadlineMs = 90000, intervalMs = 4000, onWaiting } = {}) {
+  const start = Date.now();
+  for (;;) {
+    try {
+      return await api(path, options);
+    } catch (err) {
+      if (!isWakingError(err) || Date.now() - start + intervalMs > deadlineMs) throw err;
+      if (onWaiting) onWaiting();
+      await pause(intervalMs, options.signal);
+    }
+  }
+}
+
 /** Call the backend; throws ApiError with the server's safe message on failure. */
 export async function api(path, options = {}) {
   try {
