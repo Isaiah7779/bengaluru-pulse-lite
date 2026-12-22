@@ -131,3 +131,16 @@ test("Insights uses stored data and handles failed, empty and stale responses", 
   await waitFor(() => expect(screen.getByText(/Average of 6 stored readings/)).toBeInTheDocument());
   expect(screen.getByText(/rain reported in Central/)).toBeInTheDocument();
 });
+
+test("Home weather card labels a stale fallback reading with its age", async () => {
+  const fourHoursAgo = new Date(Date.now() - 4 * 3600 * 1000).toISOString();
+  respond({
+    ...COMMON,
+    "/v1/traffic/segments": SEGMENTS(),
+    "/v1/weather/current": [200, { temperature_c: 23, description: "Overcast", time: fourHoursAgo, attribution: "Open-Meteo", stale: true }],
+  });
+  render(<App />);
+  expect(await screen.findByText(/last reading 4 h ago/)).toBeInTheDocument();
+  expect(screen.getByText(/showing the last collected reading/)).toBeInTheDocument();
+  expect(screen.queryByText("Weather unavailable.")).not.toBeInTheDocument();
+});

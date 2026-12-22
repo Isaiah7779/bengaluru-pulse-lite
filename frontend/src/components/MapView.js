@@ -1,6 +1,7 @@
-import { useEffect } from "react";
-import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
-import { BENGALURU_BOUNDS, BENGALURU_CENTER, CONGESTION_COLORS, TILE_ATTRIBUTION, TILE_URL } from "../config";
+import { useEffect, useState } from "react";
+import { CircleMarker, MapContainer, Polyline, Tooltip, useMap, useMapEvents, ZoomControl } from "react-leaflet";
+import { BENGALURU_BOUNDS, BENGALURU_CENTER, CONGESTION_COLORS } from "../config";
+import BaseMap, { BasemapSwitcher, loadBasemapChoice, saveBasemapChoice } from "./BaseMap";
 
 const toLatLng = (coords) => coords.map(([lon, lat]) => [lat, lon]);
 const SELECTED = "#5925B5"; // vivid violet
@@ -54,9 +55,14 @@ export default function MapView({
   fitPaddingLeft = 40,
 }) {
   const selected = routes.find((r) => r.id === selectedId);
+  const [basemap, setBasemap] = useState(loadBasemapChoice);
+  const chooseBasemap = (id) => {
+    setBasemap(id);
+    saveBasemapChoice(id);
+  };
   return (
     <MapContainer
-      className={`map ${picking ? "picking" : ""}`}
+      className={`map ${picking ? "picking" : ""} basemap-${basemap}`}
       center={BENGALURU_CENTER}
       zoom={12}
       minZoom={10}
@@ -68,7 +74,8 @@ export default function MapView({
       zoomControl={false}
     >
       <ZoomControl position="topright" />
-      <TileLayer url={TILE_URL} attribution={TILE_ATTRIBUTION} maxZoom={19} />
+      <BaseMap styleId={basemap} />
+      <BasemapSwitcher value={basemap} onChange={chooseBasemap} />
       <ClickPicker onPick={picking ? onPick : null} />
       <FitTo routes={routes} selectedId={selectedId} origin={origin} destination={destination} padLeft={fitPaddingLeft} />
 

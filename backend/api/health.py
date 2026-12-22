@@ -48,8 +48,12 @@ async def dependency_report(settings: Settings) -> dict:
     async def osrm(name: str, url):
         if not url:
             return name, {"status": "not_configured"}
-        ok = await OSRMClient(url, timeout=3.0).health()
-        return name, {"status": "ok" if ok else "down"}
+        client = OSRMClient(url, timeout=3.0)
+        ok = await client.health()
+        report = {"status": "ok" if ok else "down"}
+        if not ok and client.last_error:
+            report["error"] = client.last_error  # e.g. "ConnectError: [Errno 111] Connection refused"
+        return name, report
 
     for name, value in await asyncio.gather(
         osrm("osrm_car", settings.osrm_url),

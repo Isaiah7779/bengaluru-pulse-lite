@@ -21,3 +21,6 @@
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+
+# copied from node_modules by scripts/copy-maplibre-worker.js
+/public/maplibre-gl-csp-worker.js
