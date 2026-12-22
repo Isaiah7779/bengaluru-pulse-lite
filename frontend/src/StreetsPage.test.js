@@ -57,8 +57,15 @@ const ROUTE = (live) => ({
       [12.98, 77.73],
       [12.96, 77.75],
     ],
-    explored: [],
+    explored: [[12.97, 77.74, 0]],
+    explored_one_directional: [[12.97, 77.74]],
     steps: live ? [step("live", "Whitefield Main Road"), step("estimate", "Varthur Road")] : [step("typical", "Whitefield Main Road")],
+  },
+  search_comparison: {
+    bidirectional: { junctions_settled: 1234, search_ms: 4.2 },
+    one_directional: { junctions_settled: 2000, search_ms: 6.1 },
+    same_travel_time: true,
+    settled_saving: 0.383,
   },
   compare: {
     shortest_distance: { distance_m: 1800, duration_s: 300, same_as_route: false, coordinates: [] },
@@ -82,7 +89,11 @@ test("a preset trip shows the route with every stretch labelled live or estimate
   render(<StreetsPage />);
   fireEvent.change(screen.getByLabelText("Try a trip"), { target: { value: "0" } });
   expect(await screen.findByText(/TomTom has a current speed for 900 of 18,036/)).toBeInTheDocument();
-  expect(screen.getByText("1,234")).toBeInTheDocument();
+  expect(screen.getAllByText("1,234").length).toBeGreaterThan(0);
+  expect(screen.getByText(/vs 2,000 searching from one end/)).toBeInTheDocument();
+  expect(screen.getByText(/checking 38% fewer junctions/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Replay one-directional" }));
+  expect(screen.getByRole("button", { name: "Replay one-directional" })).toHaveClass("on");
   expect(screen.getByText("Live TomTom speed on this road")).toBeInTheDocument();
   expect(screen.getByText(/estimate: typical 35 km\/h/)).toBeInTheDocument();
   expect(screen.getByText(/Live traffic changed the choice/)).toBeInTheDocument();

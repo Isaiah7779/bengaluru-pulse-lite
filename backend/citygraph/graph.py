@@ -56,8 +56,10 @@ class RoadGraph:
             for i, e in enumerate(data["edges"])
         ]
         self.out_edges: List[List[int]] = [[] for _ in self.nodes]
+        self.in_edges: List[List[int]] = [[] for _ in self.nodes]
         for e in self.edges:
             self.out_edges[e.u].append(e.id)
+            self.in_edges[e.v].append(e.id)
         # coarse grid for nearest-node lookup (~110 m cells)
         self._cell = 0.001
         self._grid: Dict[Tuple[int, int], List[int]] = {}

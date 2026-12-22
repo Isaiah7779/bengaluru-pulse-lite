@@ -12,6 +12,15 @@ and a hand-written Dijkstra search (`citygraph/dijkstra.py`, binary heap) finds 
 path. Where TomTom has a live speed for a road, that speed sets the time, so the search
 itself steers around congestion.
 
+## Search
+
+The route comes from **bidirectional Dijkstra** (`bidirectional_dijkstra` in `citygraph/dijkstra.py`):
+one search grows from the start along road directions, one from the destination against them,
+and they stop once the two frontiers' next costs add up to at least the best meeting path found.
+It returns the same travel time as plain Dijkstra (checked on random Whitefield pairs in the tests)
+while settling about a third fewer junctions on average (300 random pairs: 2,599 vs 4,073).
+Each route also runs plain Dijkstra and reports both in `search_comparison`; the page can replay either.
+
 ## The graph (`citygraph/build_graph.py`)
 
 * Area: 12.940–13.010 N, 77.705–77.785 E (Hoodi, Kadugodi, ITPL, Brookefield, Kundalahalli,
