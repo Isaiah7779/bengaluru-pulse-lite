@@ -45,3 +45,36 @@ test("shows refusals as plain text and server errors", async () => {
   fireEvent.click(screen.getByRole("button", { name: "What is a shortcut in Pulse?" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Too many assistant questions");
 });
+
+test("labels live traffic answers and lists the data used", async () => {
+  respond(() => [200, {
+    answer: "Current traffic (live observations from TomTom):\n- ITPL Main Road, Whitefield: heavy traffic. 20 km/h against a free-flow speed of 41 km/h (49% of free-flow).",
+    refused: false,
+    intent: "live_traffic",
+    citations: [],
+    data_sources: [{ kind: "live_observation", provider: "TomTom Traffic Flow", label: "ITPL Main Road, Whitefield (for Whitefield)",
+      observed_at: "2026-11-06T05:41:00+00:00", details: { current_speed_kmph: 20 } }],
+    composer: "facts",
+    as_of: "2026-11-06T05:41:00+00:00",
+    disclaimer: "Traffic readings come from TomTom at fixed monitored points on major roads.",
+    latency_ms: 9,
+  }]);
+  render(<AskPage />);
+  fireEvent.click(screen.getByRole("button", { name: "How's traffic in Whitefield?" }));
+  expect(await screen.findByText(/20 km\/h against a free-flow speed of 41 km\/h/)).toBeInTheDocument();
+  expect(screen.getByText(/^Live traffic · data as of/)).toBeInTheDocument();
+  expect(screen.getByText("Current observation")).toBeInTheDocument();
+  expect(screen.queryByText("Sources")).not.toBeInTheDocument();
+});
+
+test("shows an unavailable live answer line by line", async () => {
+  respond(() => [200, {
+    answer: "Current traffic (live observations from TomTom):\n- Whitefield: live traffic data is currently unavailable (TomTom is not configured on this server).",
+    refused: true, refusal_code: "no_live_data", intent: "live_traffic", citations: [], data_sources: [],
+    composer: "facts", disclaimer: "", latency_ms: 3,
+  }]);
+  render(<AskPage />);
+  fireEvent.click(screen.getByRole("button", { name: "How's traffic in Whitefield?" }));
+  expect(await screen.findByText(/live traffic data is currently unavailable/)).toBeInTheDocument();
+  expect(screen.queryByText("Data used")).not.toBeInTheDocument();
+});
