@@ -84,8 +84,8 @@ function Team() {
               <TeamPhoto member={m} index={i} />
               <div className="team-body">
                 <p className="team-name">{m.name}</p>
-                {m.department && <p className="team-dept">{m.department}</p>}
                 {m.role && <p className="team-role">{m.role}</p>}
+                {m.department && <p className="team-dept">{m.department}</p>}
                 {m.contribution && <p className="team-text">{m.contribution}</p>}
                 {m.links?.length > 0 && (
                   <p className="team-links">

@@ -76,6 +76,7 @@ test("About lists only the confirmed team members", async () => {
   for (const name of ["Isaiah Melvin Issac", "Mourya Reddy V", "S Akshita Sai", "Thejashwini R"]) expect(screen.getByText(name)).toBeInTheDocument();
   expect(document.querySelectorAll(".team-card")).toHaveLength(4);
   expect(screen.getAllByText("Dept. of AI & ML")).toHaveLength(4);
+  expect(screen.getAllByText("Core contributor")).toHaveLength(4);
   expect(screen.getAllByText("Developer and contributor to Bengaluru Pulse.")).toHaveLength(4);
   expect(screen.queryByText(/will be introduced here once their details are confirmed/)).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: /Explore the app/ })).toHaveAttribute("href", "#/navigate");

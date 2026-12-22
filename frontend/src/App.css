@@ -574,7 +574,7 @@ button.small { min-height: 36px; padding: 6px 16px; }
 .team-body { padding: 14px 16px 16px; border-top: 3px solid var(--orange); }
 .about-page .panel p.team-name, .team-name { margin: 0; font: 400 21px/1.2 var(--serif); color: var(--ink); }
 .about-page .panel p.team-dept, .team-dept { margin: 6px 0 0; font-size: 11.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--violet); }
-.team-role { margin: 4px 0 0; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--orange); }
+.about-page .panel p.team-role, .team-role { display: inline-block; margin: 8px 0 0; padding: 3px 9px; border-radius: 999px; background: rgba(244, 119, 53, 0.12); font-size: 10.5px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: #b4501b; }
 .about-page .panel p.team-text, .team-text { margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.5; color: var(--text-2); }
 .team-links { display: flex; gap: 12px; margin: 6px 0 0; font-size: 13px; }
 @media (max-width: 960px) { .team-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .about-page .panel p.team-name, .team-name { font-size: 18px; } }
