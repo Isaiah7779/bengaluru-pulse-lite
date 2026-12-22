@@ -694,5 +694,8 @@ button.small { min-height: 36px; padding: 6px 16px; }
 .ask-answer p, .ask-refusal p { margin: 0 0 8px; line-height: 1.5; }
 .ask-refusal { border-left: 3px solid currentColor; padding-left: 12px; opacity: 0.85; }
 .ask-sources { padding-left: 20px; }
+.ask-mode { font-size: 0.85rem; margin: 0 0 10px; opacity: 0.85; }
+.ask-badge { display: inline-block; font-weight: 600; font-size: 0.75rem; letter-spacing: 0.02em; padding: 2px 8px; margin-right: 6px; border-radius: 999px; background: rgba(99, 102, 241, 0.15); color: #6366f1; }
+.ask-badge-rules { background: rgba(127, 127, 127, 0.15); color: inherit; }
 .ask-source { margin-bottom: 8px; }
 .ask-passage { white-space: pre-wrap; font-size: 0.85rem; max-height: 260px; overflow: auto; padding: 8px; border-radius: 6px; background: rgba(127, 127, 127, 0.08); }

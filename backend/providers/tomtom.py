@@ -279,6 +279,75 @@ class TomTomProvider:
         )
         return parse_incidents(data)
 
+    async def route_alternatives(
+        self,
+        origin: Tuple[float, float],
+        destination: Tuple[float, float],
+        *,
+        travel_mode: str = "car",
+        max_alternatives: int = 2,
+        purpose: str = "route_fallback",
+    ) -> List[Dict[str, Any]]:
+        """Plan routes with TomTom Routing, returned in OSRM's route shape.
+
+        Used only when the OSRM server cannot be reached. `origin`/`destination` are
+        (lat, lon). Each route is {"distance", "duration", "geometry", "legs": []}, with
+        `duration` the no-traffic time so it means the same as OSRM's free-flow duration
+        (traffic timing is applied afterwards, as for OSRM routes). TomTom returns no
+        OSM road classes or turn steps here, so those checks see none.
+        """
+
+        locations = f"{origin[0]},{origin[1]}:{destination[0]},{destination[1]}"
+        params: Dict[str, Any] = {
+            "traffic": "true",
+            "travelMode": travel_mode,
+            "routeType": "fastest",
+            "maxAlternatives": str(max(0, min(5, max_alternatives))),
+            "computeTravelTimeFor": "all",
+            "routeRepresentation": "polyline",
+        }
+        data = await self._request(
+            "GET",
+            f"/routing/1/calculateRoute/{locations}/json",
+            endpoint="routing",
+            purpose=purpose,
+            background=False,
+            params=params,
+        )
+        out: List[Dict[str, Any]] = []
+        for route in data.get("routes") or []:
+            if not isinstance(route, dict):
+                continue
+            summary = route.get("summary") or {}
+            coords: List[List[float]] = []
+            for leg in route.get("legs") or []:
+                for p in (leg or {}).get("points") or []:
+                    try:
+                        pt = [float(p["longitude"]), float(p["latitude"])]
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    if not coords or coords[-1] != pt:
+                        coords.append(pt)
+            try:
+                length = float(summary["lengthInMeters"])
+                travel = float(summary["travelTimeInSeconds"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            free = summary.get("noTrafficTravelTimeInSeconds")
+            duration = float(free) if isinstance(free, (int, float)) and free > 0 else travel
+            if len(coords) < 2 or length <= 0 or duration <= 0:
+                continue
+            out.append({
+                "distance": length,
+                "duration": duration,
+                "geometry": {"type": "LineString", "coordinates": coords},
+                "legs": [],
+                "source": "tomtom",
+            })
+        if not out:
+            raise ProviderError("TomTom routing returned no route")
+        return out
+
     async def route_timing(
         self,
         coordinates: Sequence[Sequence[float]],

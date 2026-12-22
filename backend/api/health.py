@@ -48,8 +48,12 @@ async def dependency_report(settings: Settings) -> dict:
     async def osrm(name: str, url):
         if not url:
             return name, {"status": "not_configured"}
-        ok = await OSRMClient(url, timeout=3.0).health()
-        return name, {"status": "ok" if ok else "down"}
+        client = OSRMClient(url, timeout=3.0)
+        ok = await client.health()
+        report = {"status": "ok" if ok else "down"}
+        if not ok and client.last_error:
+            report["error"] = client.last_error  # e.g. "ConnectError: [Errno 111] Connection refused"
+        return name, report
 
     for name, value in await asyncio.gather(
         osrm("osrm_car", settings.osrm_url),
@@ -67,6 +71,9 @@ async def dependency_report(settings: Settings) -> dict:
             checks["tomtom"] = {"status": "unknown", "error": type(exc).__name__}
     else:
         checks["tomtom"] = {"status": "not_configured"}
+    # Presence of the key only (no call, nothing about the key itself is reported).
+    checks["assistant_ai"] = ({"status": "ok", "model": settings.assistant_llm_model}
+                              if settings.assistant_llm_configured else {"status": "not_configured"})
 
     if checks["database"]["status"] == "ok":
         try:
@@ -99,7 +106,13 @@ async def geocoder_check(settings: Settings) -> dict:
         hits = await geo.search_photon(settings, "Majestic", 1, None)
         return {"status": "ok" if hits else "empty", "provider": "photon"}
     except geo.GeocoderUnavailable as exc:
-        return {"status": "rate_limited" if exc.rate_limited else "down", "provider": "photon", "error": exc.reason}
+        from geocoding.tomtom_search import tomtom_search_enabled
+
+        fallback = "tomtom" if tomtom_search_enabled(settings) else None
+        status = "rate_limited" if exc.rate_limited else "down"
+        if fallback:
+            status = "degraded"  # Photon down, TomTom Search answers instead
+        return {"status": status, "provider": "photon", "error": exc.reason, "fallback": fallback}
 
 
 @router.get("/health/ready")

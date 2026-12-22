@@ -23,6 +23,7 @@ os.environ.update(
         "DATABASE_URL": f"sqlite:///{Path(_TMP, 'test.db').as_posix()}",
         "DB_AUTO_CREATE": "true",
         "TOMTOM_API_KEY": "",  # never use the real key in unit tests
+        "ANTHROPIC_API_KEY": "",  # Claude is faked in unit tests (tests/test_assistant_llm.py)
         "JWT_SECRET": "test-secret-" + "x" * 40,
         "OSRM_URL": "http://osrm-car.test",
         "OSRM_FOOT_URL": "http://osrm-foot.test",

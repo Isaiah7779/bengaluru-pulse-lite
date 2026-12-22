@@ -78,3 +78,17 @@ test("shows an unavailable live answer line by line", async () => {
   expect(await screen.findByText(/live traffic data is currently unavailable/)).toBeInTheDocument();
   expect(screen.queryByText("Data used")).not.toBeInTheDocument();
 });
+
+test("labels Claude answers and rules fallbacks", async () => {
+  respond(() => [200, { ...ANSWER, answer: "A shortcut is shorter in distance and time. [1]", answer_mode: "ai",
+    model: "claude-opus-5-6", composer: "claude+extractive" }]);
+  render(<AskPage />);
+  fireEvent.click(screen.getByRole("button", { name: "What is a shortcut in Pulse?" }));
+  expect(await screen.findByText("AI answer")).toBeInTheDocument();
+  expect(screen.getByText(/Written by Claude \(claude-opus-5-6\) from 1 retrieved source/)).toBeInTheDocument();
+
+  respond(() => [200, { ...ANSWER, answer_mode: "rules", fallback_reason: "timeout" }]);
+  fireEvent.click(screen.getByRole("button", { name: "What is a shortcut in Pulse?" }));
+  expect(await screen.findByText("Rules-based answer")).toBeInTheDocument();
+  expect(screen.getByText(/the AI model took too long/)).toBeInTheDocument();
+});
