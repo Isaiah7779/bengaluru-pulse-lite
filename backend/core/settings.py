@@ -105,6 +105,7 @@ class Settings(BaseSettings):
     geocode_fallback_enabled: bool = True  # Photon address search on/off (name kept for compatibility)
     geocode_timeout_seconds: float = 6.0
     geocode_min_chars: int = 3
+    tomtom_search_fallback: bool = True  # TomTom Search when Photon fails (uses the TomTom daily budget)
 
     # -- collector -------------------------------------------------------------
     collector_enabled: bool = False

@@ -99,7 +99,13 @@ async def geocoder_check(settings: Settings) -> dict:
         hits = await geo.search_photon(settings, "Majestic", 1, None)
         return {"status": "ok" if hits else "empty", "provider": "photon"}
     except geo.GeocoderUnavailable as exc:
-        return {"status": "rate_limited" if exc.rate_limited else "down", "provider": "photon", "error": exc.reason}
+        from geocoding.tomtom_search import tomtom_search_enabled
+
+        fallback = "tomtom" if tomtom_search_enabled(settings) else None
+        status = "rate_limited" if exc.rate_limited else "down"
+        if fallback:
+            status = "degraded"  # Photon down, TomTom Search answers instead
+        return {"status": status, "provider": "photon", "error": exc.reason, "fallback": fallback}
 
 
 @router.get("/health/ready")
