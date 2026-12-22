@@ -1,7 +1,9 @@
 """Weather lookup for a place and time.
 
 Current conditions: the nearest collected observation if fresh, else a live
-Open-Meteo call (cached). Future departures: Open-Meteo hourly forecast.
+Open-Meteo call (cached). If the live call fails too, the most recent collected
+observation from the last 24 h is returned, marked ``stale`` with its real time,
+so the UI can show "last reading N h ago" instead of nothing. Future departures: Open-Meteo hourly forecast.
 Weather is reported as context and advisories; it is NOT converted into
 travel-time adjustments (no evaluated model supports that).
 """
@@ -26,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 _CACHE: Dict[Tuple[float, float, str], Tuple[float, Any]] = {}
 _TTL_S = 900
+_STALE_FALLBACK_MINUTES = 24 * 60
 
 
 def _cached(key, loader_result=None):
@@ -57,8 +60,9 @@ class WeatherService:
         self.settings = settings
         self.provider = provider or OpenMeteoProvider(settings)
 
-    def _stored_current(self, lat: float, lon: float) -> Optional[Dict[str, Any]]:
-        cutoff = datetime.now(timezone.utc) - timedelta(minutes=self.settings.observation_stale_minutes)
+    def _stored_current(self, lat: float, lon: float, max_age_minutes: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        minutes = self.settings.observation_stale_minutes if max_age_minutes is None else max_age_minutes
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=minutes)
         with session_scope() as session:
             rows = session.scalars(
                 select(WeatherObservation).where(WeatherObservation.observed_at >= cutoff)
@@ -96,10 +100,21 @@ class WeatherService:
             reading = parse_current(await self.provider.fetch(lat, lon))
         except ProviderError as exc:
             logger.warning("Live weather unavailable: %s", exc)
-            return None
+            return self._stale_fallback(lat, lon)
         value = reading_to_dict(reading, "open-meteo (live)", "observed")
         _CACHE[key] = (time.monotonic() + _TTL_S, value)
         return value
+
+    def _stale_fallback(self, lat: float, lon: float) -> Optional[Dict[str, Any]]:
+        """Last collected reading (up to 24 h old), flagged stale. Never fabricated."""
+        try:
+            stored = self._stored_current(lat, lon, max_age_minutes=_STALE_FALLBACK_MINUTES)
+        except Exception:
+            logger.exception("Stale weather lookup failed")
+            return None
+        if stored is None:
+            return None
+        return {**stored, "source": "open-meteo (collected, stale)", "stale": True}
 
     async def at(self, lat: float, lon: float, when: datetime) -> Optional[Dict[str, Any]]:
         """Forecast for the hour containing `when` (up to 7 days ahead)."""
