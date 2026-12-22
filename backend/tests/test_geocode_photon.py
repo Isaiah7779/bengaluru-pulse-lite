@@ -38,6 +38,8 @@ def photon(monkeypatch):
     monkeypatch.setattr(settings, "photon_url", "http://photon.test")
     service._PHOTON_CACHE.clear()
     service._PHOTON_STATE["backoff_until"] = 0.0
+    service._PHOTON_STATE["down_until"] = 0.0
+    monkeypatch.setattr(settings, "tomtom_search_fallback", False)
     state = {"handler": lambda req: httpx.Response(200, json={"features": []}), "requests": []}
 
     def transport(req):
@@ -48,6 +50,7 @@ def photon(monkeypatch):
     yield state
     service._PHOTON_CACHE.clear()
     service._PHOTON_STATE["backoff_until"] = 0.0
+    service._PHOTON_STATE["down_until"] = 0.0
 
 
 def test_search_returns_addresses_streets_and_pois_inside_bengaluru(client, photon):

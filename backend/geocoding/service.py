@@ -9,6 +9,9 @@ Order of resolution:
    point PHOTON_URL at a self-hosted Photon to extend coverage/limits).
 3. Local OSM gazetteer (`places` table), merged in when it has been built
    (`python -m geocoding.gazetteer`); hosted deployments usually have none.
+4. TomTom Search, only when Photon fails (outage, block or rate limit), counted
+   against the TomTom daily budget. After a Photon network failure, Photon is
+   skipped for PHOTON_DOWN_COOLDOWN_S so each keystroke does not wait on it.
 Nominatim is never used for autocomplete (forbidden by its usage policy).
 A Photon failure is reported to the caller, never turned into "no match".
 """
@@ -156,7 +159,8 @@ class GeocoderUnavailable(Exception):
 _PHOTON_TTL_S = 3600
 _PHOTON_CACHE_MAX = 2000
 _PHOTON_SLOTS = asyncio.Semaphore(4)
-_PHOTON_STATE = {"backoff_until": 0.0}
+_PHOTON_STATE = {"backoff_until": 0.0, "down_until": 0.0}
+PHOTON_DOWN_COOLDOWN_S = 60
 BENGALURU_CENTER = (12.9716, 77.5946)
 
 
@@ -183,6 +187,8 @@ def photon_enabled(settings: Settings) -> bool:
 async def _photon_get(settings: Settings, path: str, params: Dict[str, Any]) -> List[dict]:
     if time.monotonic() < _PHOTON_STATE["backoff_until"]:
         raise GeocoderUnavailable("rate_limited", rate_limited=True)
+    if time.monotonic() < _PHOTON_STATE.get("down_until", 0.0):
+        raise GeocoderUnavailable("recently_unreachable")
     try:
         async with _PHOTON_SLOTS:
             async with async_client(settings.geocode_timeout_seconds) as client:
@@ -198,6 +204,8 @@ async def _photon_get(settings: Settings, path: str, params: Dict[str, Any]) -> 
     except (httpx.HTTPError, ValueError) as exc:
         detail = f"HTTP {exc.response.status_code}" if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
         logger.warning("Photon %s failed: %s", path, detail)
+        if not isinstance(exc, httpx.HTTPStatusError) or exc.response.status_code >= 500:
+            _PHOTON_STATE["down_until"] = time.monotonic() + PHOTON_DOWN_COOLDOWN_S
         raise GeocoderUnavailable(detail) from exc
 
 
@@ -326,13 +334,19 @@ async def search(
         except GeocoderUnavailable as exc:
             unavailable.append("photon")
             rate_limited = exc.rate_limited
+            remote, tomtom_failed = await _tomtom_fallback(settings, query, limit, near)
+            if tomtom_failed:
+                unavailable.append("tomtom")
+            elif remote:
+                rate_limited = False
     # Interleave Photon (city-wide addresses) with local gazetteer hits, minus duplicates.
     known = {(round(r["lat"], 3), round(r["lon"], 3)) for r in remote}
     local = [r for r in local if (round(r["lat"], 3), round(r["lon"], 3)) not in known]
     merged: List[Dict[str, Any]] = []
     for i in range(max(len(remote), len(local))):
         merged.extend(rows[i] for rows in (remote, local) if i < len(rows))
-    sources = [name for name, rows in (("photon", remote), ("openstreetmap", local)) if rows]
+    remote_source = remote[0]["source"] if remote else "photon"
+    sources = [name for name, rows in ((remote_source, remote), ("openstreetmap", local)) if rows]
     return {
         "query": query,
         "results": merged[:limit],
@@ -341,6 +355,19 @@ async def search(
         "unavailable": unavailable,
         "rate_limited": rate_limited,
     }
+
+
+async def _tomtom_fallback(settings, query, limit, near) -> Tuple[List[Dict[str, Any]], bool]:
+    """(results, failed) from TomTom Search; ([], False) when it is not configured."""
+
+    from geocoding import tomtom_search
+
+    if not tomtom_search.tomtom_search_enabled(settings):
+        return [], False
+    try:
+        return await tomtom_search.search_tomtom(settings, query, limit, near), False
+    except tomtom_search.TomTomSearchUnavailable:
+        return [], True
 
 
 def reverse_local(db: Session, lat: float, lon: float) -> Dict[str, Any]:

@@ -40,7 +40,7 @@ async def search(
         )
     result["attribution"] = "© OpenStreetMap contributors (ODbL)" + (
         "; search by Photon (komoot)" if "photon" in result["sources"] else ""
-    )
+    ) + ("; search by TomTom" if "tomtom" in result["sources"] else "")
     return result
 
 
