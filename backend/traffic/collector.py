@@ -124,6 +124,20 @@ async def _retrain() -> dict:
     return await asyncio.to_thread(run_retrain)
 
 
+async def log_forecasts_step() -> Dict:
+    """Prospective forecast logging from the stored data (no provider requests)."""
+
+    try:
+        from forecasting.online import run_cycle
+
+        result = await asyncio.to_thread(run_cycle)
+        logger.info("Forecast logging: %s", result)
+        return result
+    except Exception:
+        logger.exception("Forecast logging failed (collection unaffected)")
+        return {"error": "forecast logging failed"}
+
+
 async def collect_flow_and_log(settings: Settings, tomtom: Optional[TomTomProvider] = None) -> Dict[str, int]:
     """Flow sweep, then prospective forecast logging from the stored data.
 
@@ -132,13 +146,7 @@ async def collect_flow_and_log(settings: Settings, tomtom: Optional[TomTomProvid
 
     stats = await collect_flow(settings, tomtom)
     if stats.get("stored"):
-        try:
-            from forecasting.online import run_cycle
-
-            result = await asyncio.to_thread(run_cycle)
-            logger.info("Forecast logging: %s", result)
-        except Exception:
-            logger.exception("Forecast logging failed (collection unaffected)")
+        await log_forecasts_step()
     return stats
 
 
@@ -159,13 +167,25 @@ def build_tasks(settings: Settings, include_daily: bool = True) -> list[Task]:
 
 
 async def run_once(settings: Settings) -> dict:
+    """One sweep of every task. Forecast logging runs last, so a slow database
+    step can never stop the weather and incident sweeps from being stored."""
+
+    tomtom = TomTomProvider(settings)
+    weather = OpenMeteoProvider(settings)
+    tasks = [
+        ("flow", lambda: collect_flow(settings, tomtom)),
+        ("weather", lambda: collect_weather(settings, weather)),
+        ("incidents", lambda: collect_incidents(settings, tomtom)),
+    ]
     results = {}
-    for task in build_tasks(settings, include_daily=False):
+    for name, run in tasks:
         try:
-            results[task.name] = await task.run()
+            results[name] = await run()
         except Exception as exc:  # isolate task failures
-            logger.exception("Collector task %s failed", task.name)
-            results[task.name] = {"error": type(exc).__name__}
+            logger.exception("Collector task %s failed", name)
+            results[name] = {"error": type(exc).__name__}
+    if (results.get("flow") or {}).get("stored"):
+        results["forecast_logging"] = await log_forecasts_step()
     return results
 
 
