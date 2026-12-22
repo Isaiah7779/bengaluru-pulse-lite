@@ -42,6 +42,7 @@ MATCH_TOL_M = 15.0
 SAMPLE_EVERY_M = 25.0
 MIN_DIR_COS = math.cos(math.radians(40))
 MIN_MATCHED_SHARE = 0.6
+FETCH_DEADLINE_S = 25.0  # a route request waits at most this long for live speeds
 
 
 @dataclass
@@ -210,7 +211,15 @@ class LiveTraffic:
         async with self._lock:
             if self._fresh():
                 return self.snapshot  # type: ignore[return-value]
-            snap = await self._fetch()
+            try:
+                snap = await asyncio.wait_for(self._fetch(), timeout=FETCH_DEADLINE_S)
+            except asyncio.TimeoutError:
+                snap = TrafficSnapshot(
+                    datetime.now(timezone.utc), error="TomTom traffic tiles took too long; using estimates."
+                )
+            except Exception as exc:  # live speeds are optional: the route must still work
+                logger.warning("citygraph live traffic failed: %s", type(exc).__name__)
+                snap = TrafficSnapshot(datetime.now(timezone.utc), error="Live traffic could not be read; using estimates.")
             # Keep a failed attempt for a minute only, so a short outage doesn't stick.
             self.snapshot = snap
             self._fetched_monotonic = time.monotonic() - (

@@ -325,3 +325,35 @@ def test_api_traffic_without_key(client):
     assert body["live_edges"] == 0 and body["error"]
     assert len(body["edge_speeds"]) == body["edges"]
     assert {s for _, _, s in body["edge_speeds"]} == {"typical"}
+
+
+def test_slow_or_failing_tiles_fall_back_to_estimates(graph, monkeypatch):
+    from citygraph import live_traffic
+    from core.settings import get_settings
+
+    lt = live_traffic.LiveTraffic(graph, get_settings())
+
+    async def boom():
+        raise RuntimeError("bad tile")
+
+    monkeypatch.setattr(lt, "_fetch", boom)
+    snap = asyncio.run(lt.get())
+    assert not snap.available and "estimates" in snap.error
+    r = plan_route(graph, ITPL, VARTHUR_KODI, snap)
+    assert r["traffic"]["live"] is False and r["traffic"]["note"] == snap.error
+
+    async def slow():
+        await asyncio.sleep(5)
+
+    lt2 = live_traffic.LiveTraffic(graph, get_settings())
+    monkeypatch.setattr(lt2, "_fetch", slow)
+    monkeypatch.setattr(live_traffic, "FETCH_DEADLINE_S", 0.05)
+    assert "too long" in asyncio.run(lt2.get()).error
+
+
+def test_steps_carry_their_own_line(graph):
+    r = plan_route(graph, ITPL, VARTHUR_KODI, None)
+    steps = r["route"]["steps"]
+    assert all(len(s["coordinates"]) >= 2 for s in steps)
+    assert steps[0]["coordinates"][0] == r["route"]["coordinates"][0]
+    assert steps[-1]["coordinates"][-1] == r["route"]["coordinates"][-1]

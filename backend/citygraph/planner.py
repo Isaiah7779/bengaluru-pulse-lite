@@ -37,6 +37,15 @@ TYPICAL_SPEED_KMPH: Dict[str, float] = {
     "minor": 20.0,  # residential and unclassified streets
     "service": 12.0,
 }
+ROAD_NAMES: Dict[str, str] = {
+    "motorway": "expressway",
+    "trunk": "highway",
+    "primary": "main road",
+    "secondary": "secondary road",
+    "tertiary": "link road",
+    "minor": "residential street",
+    "service": "service lane",
+}
 MIN_SPEED_KMPH = 2.0
 MIN_CLASS_READINGS = 5
 MAX_SNAP_M = 600.0
@@ -71,6 +80,8 @@ def edge_times(graph: RoadGraph, snap: Optional[TrafficSnapshot], *, use_traffic
     live = snap.edges if (snap is not None and use_traffic) else {}
     out: List[EdgeTime] = []
     for e in graph.edges:
+        kind = ROAD_NAMES.get(e.road_class, e.road_class)
+        plural = kind.replace("street", "streets").replace("road", "roads").replace("lane", "lanes").replace("highway", "highways").replace("expressway", "expressways")
         t = live.get(e.id)
         if t is not None and t.closed:
             out.append(EdgeTime(INF, 0.0, "closed", "TomTom reports this road closed"))
@@ -84,14 +95,14 @@ def edge_times(graph: RoadGraph, snap: Optional[TrafficSnapshot], *, use_traffic
         if f is not None:
             v = max(typical * f, MIN_SPEED_KMPH)
             basis = (
-                f"estimate: typical {typical:.0f} km/h for a {e.road_class} road x {f:.2f}, the median "
-                f"traffic ratio on {counts[e.road_class]} {e.road_class} roads with live readings"
+                f"estimate: typical {typical:.0f} km/h for a {kind} x {f:.2f}, the median "
+                f"traffic ratio on {counts[e.road_class]} {plural} with live readings"
             )
             out.append(EdgeTime(e.length_m / (v / 3.6), v, "estimate", basis))
         elif overall is not None:
             v = max(typical * overall, MIN_SPEED_KMPH)
             basis = (
-                f"estimate: typical {typical:.0f} km/h for a {e.road_class} road x {overall:.2f}, the median "
+                f"estimate: typical {typical:.0f} km/h for a {kind} x {overall:.2f}, the median "
                 f"traffic ratio on all Whitefield roads with live readings"
             )
             out.append(EdgeTime(e.length_m / (v / 3.6), v, "estimate", basis))
@@ -101,7 +112,7 @@ def edge_times(graph: RoadGraph, snap: Optional[TrafficSnapshot], *, use_traffic
                     e.length_m / (typical / 3.6),
                     typical,
                     "typical",
-                    f"no live data: typical {typical:.0f} km/h for a {e.road_class} road, traffic not included",
+                    f"no live data: typical {typical:.0f} km/h for a {kind}, traffic not included",
                 )
             )
     return out
@@ -139,7 +150,7 @@ def _steps(graph: RoadGraph, edges: List[int], times: List[EdgeTime]) -> List[Di
     steps: List[Dict] = []
     for eid in edges:
         e, t = graph.edges[eid], times[eid]
-        name = e.name or f"unnamed {e.road_class} road"
+        name = e.name or f"Unnamed {ROAD_NAMES.get(e.road_class, e.road_class)}"
         prev = steps[-1] if steps else None
         same_road = prev is not None and (
             prev["road"].lower() == name.lower()
@@ -165,6 +176,7 @@ def _steps(graph: RoadGraph, edges: List[int], times: List[EdgeTime]) -> List[Di
                 }
             )
     for s in steps:
+        s["coordinates"] = [[round(a, 6), round(b, 6)] for a, b in graph.path_points(s["edge_ids"])]
         s["speed_kmph"] = round(s["distance_m"] / s["duration_s"] * 3.6, 1) if s["duration_s"] else None
         s["distance_m"] = round(s["distance_m"], 1)
         s["duration_s"] = round(s["duration_s"], 1)

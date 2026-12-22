@@ -1,7 +1,8 @@
 # Small-road graph routing (Whitefield prototype)
 
-**Status:** prototype, separate from the main route planner (`/v1/route`, OSRM + TomTom).
-Nothing in the live routing changes when this is deployed.
+**Status:** prototype with its own page, **Small roads** (`#/streets`, `frontend/src/pages/StreetsPage.js`).
+It is separate from the main route planner (`/v1/route`, OSRM + TomTom) and the Navigate page,
+which do not change.
 
 ## Idea
 
@@ -55,6 +56,16 @@ running the same way (±40°); an edge is live only if ≥60% of samples matched
 * `POST /v1/graph-routing/whitefield/route` `{origin:{lat,lon}, destination:{lat,lon}}`:
   quickest route, its steps with sources, junctions settled, and comparisons with the
   shortest-distance route and the route chosen without traffic.
+
+## On Render (free plan)
+
+* The graph is loaded on the first request to these endpoints: about 13 MB, under a second.
+* The first route of a session reads live speeds (40 tile requests, then cached 10 minutes).
+  Matching takes ~0.7 s on a laptop, so several seconds on Render's free CPU. A route never
+  waits more than 25 s for live speeds: after that, or if TomTom refuses or fails, it uses
+  typical speeds and the page says "No live traffic right now".
+* To turn the page's live speeds off without a deploy: set `CITYGRAPH_LIVE_TRAFFIC=false`.
+  To turn the endpoints off: `CITYGRAPH_ENABLED=false` (the page then shows an error).
 
 ## Limits
 

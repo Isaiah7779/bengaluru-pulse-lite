@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import "@fontsource-variable/space-grotesk";
 import "@fontsource/dm-serif-display";
 import "@fontsource/dm-serif-display/400-italic.css";
@@ -17,9 +17,13 @@ import JournalPage from "./pages/JournalPage";
 import NavigatePage from "./pages/NavigatePage";
 import TrafficPage from "./pages/TrafficPage";
 
+// Loaded on demand: the Whitefield graph-routing prototype is its own bundle.
+const StreetsPage = lazy(() => import("./pages/StreetsPage"));
+
 const PAGES = {
   home: { label: "Home", icon: "home" },
   navigate: { label: "Navigate", icon: "compass" },
+  streets: { label: "Small roads", icon: "road" },
   traffic: { label: "Traffic", icon: "pulse" },
   insights: { label: "Insights", icon: "chart" },
   ask: { label: "Ask", icon: "spark" },
@@ -101,6 +105,11 @@ function Shell() {
         <div className="page-host" key={current}>
           {current === "home" && <HomePage />}
           {current === "navigate" && <NavigatePage />}
+          {current === "streets" && (
+            <Suspense fallback={<p className="muted">Loading…</p>}>
+              <StreetsPage />
+            </Suspense>
+          )}
           {current === "insights" && <InsightsPage />}
           {current === "ask" && <AskPage />}
           {current === "journal" && <JournalPage />}
