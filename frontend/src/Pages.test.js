@@ -68,12 +68,17 @@ test("signed-in users land on Home, whose links lead to working pages", async ()
   expect(await screen.findByText("7")).toBeInTheDocument();
 });
 
-test("About shows no invented team members", async () => {
+test("About lists only the confirmed team members", async () => {
   window.location.hash = "#/about";
   respond({ ...COMMON });
   render(<App />);
   expect(await screen.findByRole("heading", { name: "The team behind Bengaluru Pulse" })).toBeInTheDocument();
-  expect(screen.getByText(/will be introduced here once their details are confirmed/)).toBeInTheDocument();
+  for (const name of ["Isaiah Melvin Issac", "Mourya Reddy V", "S Akshita Sai", "Thejashwini R"]) expect(screen.getByText(name)).toBeInTheDocument();
+  expect(document.querySelectorAll(".team-card")).toHaveLength(4);
+  expect(screen.getAllByText("Department of Artificial Intelligence and Machine Learning")).toHaveLength(4);
+  expect(screen.getAllByText("Core contributor")).toHaveLength(4);
+  expect(screen.getAllByText("Developer and contributor to Bengaluru Pulse.")).toHaveLength(4);
+  expect(screen.queryByText(/will be introduced here once their details are confirmed/)).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: /Explore the app/ })).toHaveAttribute("href", "#/navigate");
   expect(screen.getByText(/Built-in accounts today/)).toBeInTheDocument();
 });
