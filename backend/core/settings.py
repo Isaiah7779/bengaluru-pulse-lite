@@ -110,6 +110,17 @@ class Settings(BaseSettings):
     # labelled as TomTom's in data_sources and warnings; walk and bicycle never fall back.
     tomtom_route_fallback: bool = True
 
+    # -- small-road graph routing prototype (citygraph, Whitefield) -------------------
+    # Live speeds come from TomTom traffic flow *tiles*, a separate free allowance from the
+    # non-tile calls above (200K tile requests a month on the free plan). One refresh of the
+    # Whitefield area costs 40 tile requests (20 tiles x absolute speed + relative speed).
+    citygraph_enabled: bool = True
+    citygraph_live_traffic: bool = True
+    citygraph_tile_daily_budget: int = Field(
+        3000, description="Hard cap on TomTom traffic-flow tile requests per UTC day for citygraph."
+    )
+    citygraph_traffic_cache_minutes: float = Field(10.0, gt=0)
+
     # -- collector -------------------------------------------------------------
     collector_enabled: bool = False
     collector_flow_interval_minutes: int = 30
