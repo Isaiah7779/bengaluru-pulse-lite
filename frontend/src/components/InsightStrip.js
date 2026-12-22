@@ -91,8 +91,10 @@ export function WeatherCard() {
       </div>
       <p className="insight-sub">
         {data.description}
-        {data.precipitation_mm ? ` · ${data.precipitation_mm} mm` : ""} · {ago(data.time)}
+        {data.precipitation_mm ? ` · ${data.precipitation_mm} mm` : ""} ·{" "}
+        {data.stale ? `last reading ${ago(data.time)}` : ago(data.time)}
       </p>
+      {data.stale && <p className="insight-fine">Live weather is unavailable right now; showing the last collected reading.</p>}
       <p className="insight-fine">{data.attribution}</p>
     </Card>
   );
