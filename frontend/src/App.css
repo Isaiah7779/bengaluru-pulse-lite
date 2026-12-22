@@ -156,12 +156,15 @@ button.small { min-height: 36px; padding: 6px 16px; }
 .planner-step { font: 700 24px/1 var(--sans); letter-spacing: -0.04em; color: var(--lavender); }
 .field-label { display: block; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.12em; margin-bottom: 6px; padding: 0; }
 .od-group { position: relative; display: flex; flex-direction: column; gap: 10px; }
+/* The swap button sits in its own row between From and To, so it never covers
+   a search hint or error shown under the From field (it used to be absolutely
+   positioned at the middle of the group). */
 .swap-btn {
-  position: absolute; right: 104px; top: 50%; transform: translateY(-50%); z-index: 2;
+  align-self: flex-end; margin: -6px 104px -6px 0;
   width: 34px; height: 34px; min-height: 0; padding: 0; display: grid; place-items: center; background: var(--paper);
 }
 .swap-btn:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
-.swap-btn:active:not(:disabled) { transform: translateY(-50%) rotate(180deg); }
+.swap-btn:active:not(:disabled) { transform: rotate(180deg); }
 .place-search { position: relative; }
 .place-row { display: flex; gap: 6px; }
 .icon-btn { width: 44px; min-height: 44px; flex: none; padding: 0; font-size: 18px; border-radius: var(--radius-sm); display: grid; place-items: center; }
@@ -464,10 +467,15 @@ button.small { min-height: 36px; padding: 6px 16px; }
 .auth-page { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); min-height: 100vh; min-height: 100dvh; }
 .auth-art { position: relative; overflow: hidden; background: radial-gradient(120% 80% at 70% 20%, #fbe2d1 0, transparent 55%), var(--ivory); color: var(--ink); border-right: 1px solid var(--line); }
 .auth-art .hero-art { position: absolute; left: 6%; right: 6%; bottom: 0; }
-/* Keep the skyline below the headline on wide-but-short screens (it used to overlap the tagline). */
+/* Wide screens: the copy sits at the top and the artwork fills only the space left
+   below it, so the leaves never cover the headline or tagline on short windows.
+   (A max-height on the figure did not work: the image's percentage height had
+   nothing definite to resolve against, so it overflowed upwards over the text.) */
 @media (min-width: 961px) {
-  .auth-art .hero-art { max-height: 56%; display: flex; align-items: flex-end; }
-  .auth-art .hero-art img { max-height: 100%; width: 100%; object-fit: contain; object-position: bottom; }
+  .auth-art { display: flex; flex-direction: column; }
+  .auth-art-copy { order: 1; flex: none; }
+  .auth-art .hero-art { order: 2; position: relative; left: auto; right: auto; bottom: auto; flex: 1 1 0; min-height: 0; margin: 0 6%; }
+  .auth-art .hero-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: bottom; }
 }
 .auth-art-copy { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 18px; padding: 40px 48px; }
 .auth-art-title { margin: 28px 0 0; font: 700 clamp(46px, 5.6vw, 88px)/0.9 var(--sans); letter-spacing: -0.055em; }
