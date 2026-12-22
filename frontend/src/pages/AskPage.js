@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { api } from "../api/client";
 
-// V3 assistant. Traffic, comparison, forecast and weather questions are answered from
-// TomTom readings, the forecast registry and Open-Meteo (each fact with its time);
-// "how does it work" questions quote the documentation with citations. It never
-// computes routes or travel times.
+// V3 assistant (retrieval-augmented generation). Safety and scope checks run first; the
+// backend then retrieves documentation passages or live facts (TomTom readings, the
+// forecast registry, Open-Meteo) and, when Claude is configured on the server, Claude
+// writes the answer from that evidence only. Every number is checked against the sources;
+// if Claude is unavailable or a check fails, the rules-based answer is shown instead.
+// It never computes routes or travel times.
 const EXAMPLES = [
   "How's traffic in Whitefield?",
   "What is a shortcut in Pulse?",
@@ -29,6 +31,38 @@ const KIND_LABELS = {
   ml_prediction: "ML prediction",
   weather_observation: "Weather observation",
 };
+
+// Why a rules-based answer was shown instead of Claude's (fallback_reason), in plain words.
+const FALLBACK_LABELS = {
+  ai_not_configured: "AI answers are not switched on for this server",
+  daily_user_limit: "your AI answers for today are used up",
+  daily_global_limit: "today's AI answer budget is used up",
+  timeout: "the AI model took too long",
+  api_error: "the AI model could not be reached",
+  ungrounded_number: "the AI draft had a number the sources don't contain",
+  unknown_source: "the AI draft cited a source that wasn't retrieved",
+  no_evidence: "there was nothing retrieved to write from",
+};
+
+function AnswerMode({ result }) {
+  if (result.refused) return null;
+  const n = (result.citations?.length || 0) + (result.data_sources?.length || 0);
+  if (result.answer_mode === "ai") {
+    return (
+      <p className="ask-mode ask-mode-ai" data-mode="ai">
+        <span className="ask-badge">AI answer</span> Written by Claude{result.model ? ` (${result.model})` : ""} from{" "}
+        {n} retrieved source{n === 1 ? "" : "s"} · numbers checked against the sources
+      </p>
+    );
+  }
+  const why = FALLBACK_LABELS[result.fallback_reason] || (result.fallback_reason ? "the AI answer was not used" : null);
+  return (
+    <p className="ask-mode" data-mode="rules">
+      <span className="ask-badge ask-badge-rules">Rules-based answer</span> Quoted directly from the sources
+      {why ? ` · ${why}` : ""}
+    </p>
+  );
+}
 
 function formatTime(iso) {
   if (!iso) return "";
@@ -111,12 +145,13 @@ export default function AskPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <p className="eyebrow">Assistant · live traffic and documentation answers</p>
+        <p className="eyebrow">Assistant · retrieval-augmented answers with sources</p>
         <h2 className="page-title">Ask Pulse</h2>
         <p className="page-lede">
           Ask about current traffic at Pulse's monitored points, compare areas, or ask how Bengaluru Pulse works: routes,
-          shortcuts, traffic data, forecasts, accounts. Traffic answers quote TomTom readings with the time they were
-          observed; how-it-works answers quote the documentation with sources. For routes use Navigate.
+          shortcuts, traffic data, forecasts, accounts. Pulse first retrieves live TomTom and weather readings or project
+          documentation, then writes an answer from that evidence only, with sources and observation times. For routes
+          use Navigate.
         </p>
       </header>
 
@@ -134,7 +169,7 @@ export default function AskPage() {
           </label>
           <button className="primary" disabled={busy || !question.trim()}>
             {busy ? <span className="spinner" aria-hidden="true" /> : null}
-            {busy ? "Searching…" : "Ask"}
+            {busy ? "Thinking…" : "Ask"}
           </button>
         </form>
         <div className="ask-examples">
@@ -160,6 +195,7 @@ export default function AskPage() {
               {result.as_of ? ` · data as of ${formatTime(result.as_of)}` : ""}
             </p>
           ) : null}
+          <AnswerMode result={result} />
           {result.refused ? (
             <div className="ask-refusal" data-code={result.refusal_code}>
               {result.answer.split("\n").map((line, i) => (

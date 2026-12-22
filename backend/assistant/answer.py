@@ -94,6 +94,14 @@ class AskResult:
     intent: Optional[str] = None
     data_sources: List[dict] = field(default_factory=list)
     as_of: Optional[str] = None  # newest observation time quoted by a facts answer
+    answer_mode: str = "rules"  # "ai" when Claude wrote the answer (assistant/llm.py)
+    model: Optional[str] = None
+    fallback_reason: Optional[str] = None  # why a rules answer was shown instead of Claude's
+    # Evidence for the Claude composer; never returned by the API.
+    evidence: List[dict] = field(default_factory=list)  # retrieved documentation passages
+    fact_lines: List[str] = field(default_factory=list)  # verified facts-lane lines
+    fact_allow: List[str] = field(default_factory=list)  # fixed context whose numbers may appear
+    llm_usage: dict = field(default_factory=dict)  # tokens and latency of the Claude call, if any
 
 
 def _clean(text: str) -> str:
@@ -174,13 +182,19 @@ def documentation(session: Session, q: str, k: int = 5, require: Sequence[str] =
                               reason="no_retrieval_hits"))
 
     bodies = {c.id: c.body for c in session.query(RagChunk).filter(RagChunk.id.in_([h.chunk_id for h in hits]))}
+    titles = dict(session.query(RagDocument.source_ref, RagDocument.title)
+                  .filter(RagDocument.source_ref.in_({h.source_ref for h in hits})).all())
+    passages = _passages(hits, bodies, titles, require)
+
+    def done(result: AskResult) -> AskResult:
+        result.evidence = passages
+        return result
+
     chosen = _pick(build_query(query).terms, hits, bodies, require)
     if not chosen:
         return done(AskResult(NOT_FOUND, False, scope=scope.IN_SCOPE, retriever=retriever.name,
                               reason="insufficient_evidence"))
 
-    titles = dict(session.query(RagDocument.source_ref, RagDocument.title)
-                  .filter(RagDocument.source_ref.in_({h.source_ref for h in hits})).all())
     numbers: dict = {}
     citations: List[Citation] = []
     lines = [LEAD]
@@ -204,6 +218,25 @@ def documentation(session: Session, q: str, k: int = 5, require: Sequence[str] =
     if not ground_check(body_only, [bodies[c.chunk_id] for c in citations]):
         return done(AskResult(NOT_FOUND, False, scope=scope.IN_SCOPE, retriever=retriever.name, reason="guard_failed"))
     return done(AskResult(answer, False, scope=scope.IN_SCOPE, citations=citations, retriever=retriever.name))
+
+
+def _passages(hits: Sequence[Hit], bodies: dict, titles: dict, require: Sequence[str] = ()) -> List[dict]:
+    """The top retrieved chunks, as evidence for the Claude composer (assistant/llm.py)."""
+
+    from assistant.llm import MAX_PASSAGES, PASSAGE_CHARS
+
+    out = []
+    for hit in hits:
+        body = safety.sanitize_passage(bodies.get(hit.chunk_id, ""))
+        if not body.strip() or (require and not any(w in body.lower() for w in require)):
+            continue
+        heading = hit.heading_path.split(" › ", 1)[-1]
+        out.append({"text": body[:PASSAGE_CHARS], "title": f"{titles.get(hit.source_ref, hit.source_ref)} › {heading}",
+                    "citation": Citation(0, hit.chunk_id, titles.get(hit.source_ref, hit.source_ref), hit.source_ref,
+                                         heading, hit.measured_on.isoformat() if hit.measured_on else None)})
+        if len(out) == MAX_PASSAGES:
+            break
+    return out
 
 
 UNVERIFIED = (
@@ -237,7 +270,7 @@ def _facts_result(answer_: "facts.FactsAnswer", kind: str, rule: str) -> AskResu
                          data_sources=answer_.sources, as_of=_as_of(answer_.sources))
     return AskResult(text, False, reason=f"intent_{kind}:{rule}", scope=scope.IN_SCOPE,
                      composer="facts", disclaimer=FACTS_DISCLAIMER, intent=kind, data_sources=answer_.sources,
-                     as_of=_as_of(answer_.sources))
+                     as_of=_as_of(answer_.sources), fact_lines=list(answer_.lines), fact_allow=list(answer_.allow))
 
 
 def _prediction(tf: "facts.TrafficFacts", it: "intent.Intent", q: str, flagged_message: str) -> AskResult:
@@ -289,23 +322,90 @@ def _weather(session: Session, q: str, k: int, settings: Settings, weather_servi
     if observed and facts.verify_numbers(observed.lines, observed.sources):
         lines += observed.lines
         sources += observed.sources
+    fact_lines = list(lines)
     docs = documentation(session, f"{q} weather", k, require=("weather", "rain", "meteo"))
     if docs.citations:
         lines += docs.answer.splitlines()
     return AskResult("\n".join(lines), False, reason="intent_weather_impact", scope=scope.IN_SCOPE,
+                     evidence=docs.evidence, fact_lines=fact_lines,
                      citations=docs.citations, retriever=docs.retriever,
                      composer="facts+extractive" if docs.citations else "facts",
                      disclaimer=FACTS_DISCLAIMER + " Documentation passages are cited.", intent=intent.WEATHER_IMPACT,
                      data_sources=sources, as_of=_as_of(sources))
 
 
+AI_DISCLAIMER = (
+    "Written by Claude from the sources listed below only. Every number in it was checked against "
+    "those sources before it was shown; if a check fails you get the rules-based answer instead."
+)
+AI_NOT_COVERED = "Written by Claude: the retrieved sources do not fully cover this question."
+
+
 def ask(session: Session, question: str, k: int = 5, settings: Optional[Settings] = None,
-        traffic: Optional["facts.TrafficFacts"] = None, weather_service=None) -> AskResult:
+        traffic: Optional["facts.TrafficFacts"] = None, weather_service=None,
+        composer: Optional["llm.ClaudeComposer"] = None, subject: Optional[str] = None) -> AskResult:
+    """Rules pipeline, then (when `composer` is given) Claude rewrites the evidence.
+
+    `subject`: the keyed user hash for the daily Claude limits (llm.subject_for)."""
+
     started = time.perf_counter()
     settings = settings or get_settings()
+    result = _rules(session, question, k, settings, traffic, weather_service)
+    result = with_claude(session, question, result, composer, subject, settings)
+    result.latency_ms = round((time.perf_counter() - started) * 1000, 2)
+    return result
 
+
+def claude_sources(result: AskResult) -> List["llm.Source"]:
+    from assistant import llm
+
+    sources = [llm.Source(f"F{i}", "fact", line) for i, line in
+               enumerate([ln for ln in result.fact_lines if ln.strip()][:llm.MAX_FACT_LINES], 1)]
+    sources += [llm.Source(f"D{i}", "doc", p["text"], p["title"], p["citation"])
+                for i, p in enumerate(result.evidence, 1)]
+    return sources
+
+
+def with_claude(session: Session, question: str, result: AskResult, composer, subject: Optional[str],
+                settings: Settings) -> AskResult:
+    from assistant import llm
+
+    if result.refused:  # safety, scope, no data or failed checks: the fixed text stands
+        return result
+    if composer is None:
+        result.fallback_reason = "ai_not_configured" if not settings.assistant_llm_configured else None
+        return result
+    sources = claude_sources(result)
+    if not sources:
+        result.fallback_reason = "no_evidence"
+        return result
+    limit = llm.reserve(session, subject, settings)
+    if limit:
+        result.fallback_reason = limit
+        return result
+    outcome = composer.compose(safety.clean_question(question), sources, list(result.data_sources) + result.fact_allow)
+    llm.record_tokens(session, subject, outcome.detail.get("input_tokens", 0), outcome.detail.get("output_tokens", 0))
+    result.llm_usage = dict(outcome.detail)
+    if outcome.composed is None:
+        result.fallback_reason = outcome.fallback_reason
+        return result
+    c = outcome.composed
+    text, citations = llm.renumber(c.answer, c.cited)
+    result.answer = text
+    result.citations = citations
+    result.composer = "claude+" + result.composer
+    result.answer_mode = "ai"
+    result.model = c.model
+    result.fallback_reason = None
+    result.disclaimer = AI_DISCLAIMER if c.covered else AI_NOT_COVERED + " " + AI_DISCLAIMER
+    if not c.covered:
+        result.reason = f"{result.reason or 'answer'}:not_covered"
+    return result
+
+
+def _rules(session: Session, question: str, k: int, settings: Settings,
+           traffic: Optional["facts.TrafficFacts"], weather_service) -> AskResult:
     def done(result: AskResult) -> AskResult:
-        result.latency_ms = round((time.perf_counter() - started) * 1000, 2)
         return result
 
     q = safety.clean_question(question or "")

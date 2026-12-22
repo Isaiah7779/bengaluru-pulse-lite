@@ -151,6 +151,16 @@ class Settings(BaseSettings):
     # refreshed with one on-demand Flow Segment request (quota-guarded) before answering.
     rag_live_max_age_minutes: int = 40
     rag_live_tomtom_enabled: bool = True
+    # Claude answer composer (assistant/llm.py). Off unless ANTHROPIC_API_KEY is set on the
+    # server; any failure, timeout or limit falls back to the rules-based answer.
+    anthropic_api_key: Optional[SecretStr] = None
+    assistant_llm_enabled: bool = True
+    assistant_llm_model: str = "claude-opus-5-6"
+    assistant_llm_effort: str = Field("low", pattern="^(low|medium|high)$")
+    assistant_llm_timeout_seconds: float = Field(20.0, gt=0.0, le=60.0)
+    assistant_llm_max_tokens: int = Field(3000, ge=256, le=8000)
+    assistant_llm_daily_per_user: int = Field(20, ge=0, description="Claude answers per user per UTC day.")
+    assistant_llm_daily_global: int = Field(200, ge=0, description="Claude answers per UTC day, all users.")
 
     # -- legacy ML artifacts -------------------------------------------------
     traffic_model_path: str = "traffic_model_tuned.pkl"
@@ -171,7 +181,7 @@ class Settings(BaseSettings):
     def _empty_regex_is_none(cls, value):
         return None if isinstance(value, str) and not value.strip() else value
 
-    @field_validator("tomtom_api_key", "jwt_secret", mode="before")
+    @field_validator("tomtom_api_key", "jwt_secret", "anthropic_api_key", mode="before")
     @classmethod
     def _empty_secret_is_none(cls, value):
         if value is None or (isinstance(value, str) and not value.strip()):
@@ -203,6 +213,14 @@ class Settings(BaseSettings):
     @property
     def tomtom_key(self) -> Optional[str]:
         return self.tomtom_api_key.get_secret_value() if self.tomtom_api_key else None
+
+    @property
+    def anthropic_key(self) -> Optional[str]:
+        return self.anthropic_api_key.get_secret_value() if self.anthropic_api_key else None
+
+    @property
+    def assistant_llm_configured(self) -> bool:
+        return bool(self.assistant_llm_enabled and self.anthropic_key)
 
     def osrm_url_for(self, profile: str) -> Optional[str]:
         """Base URL of the OSRM server built for an OSRM profile, if configured."""

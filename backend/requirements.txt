@@ -8,6 +8,7 @@ sqlalchemy==2.1.6
 alembic==1.20.0
 psycopg[binary]==3.3.6
 httpx==0.28.1
+anthropic==2.24.0  # Claude answer composer (assistant/llm.py); used only when ANTHROPIC_API_KEY is set
 requests==2.34.2
 pyjwt==2.15.1
 firebase-admin==7.7.0

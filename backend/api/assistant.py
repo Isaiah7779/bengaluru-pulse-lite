@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from api.deps import current_user, require_admin, settings_dep
-from assistant import answer, safety
+from assistant import answer, llm, safety
 from auth.security import LoginRateLimiter
 from core.errors import AppError, NotFound
 from core.settings import Settings, get_settings
@@ -69,6 +69,9 @@ class AskOut(BaseModel):
     intent: Optional[str] = None
     data_sources: List[DataSourceOut] = []
     as_of: Optional[str] = None
+    answer_mode: str = "rules"  # "ai": written by Claude from the cited sources; "rules": deterministic
+    model: Optional[str] = None
+    fallback_reason: Optional[str] = None
 
 
 @router.post("/v1/assistant/ask", response_model=AskOut)
@@ -79,14 +82,15 @@ def ask(body: AskIn, user: User = Depends(current_user), db: Session = Depends(g
         raise AppError("Too many assistant questions; try again in a few minutes", code="rate_limited", status_code=429)
     limiter.record_failure(key)  # counts every request
 
-    result = answer.ask(db, body.question, k=settings.rag_top_k, settings=settings)
+    result = answer.ask(db, body.question, k=settings.rag_top_k, settings=settings,
+                        composer=composer_for(settings), subject=llm.subject_for(user.id, settings))
     try:
         db.add(RagQuery(
             endpoint="ask",
             question=safety.clean_question(body.question) if settings.rag_query_retention_days > 0 else None,
             chunk_ids=[c.chunk_id for c in result.citations],
             refusal_code=result.refusal_code if result.refused else None,
-            guard_result=result.reason,
+            guard_result=(result.reason or "")[:32] or None,
             composer=result.composer,
             latency_ms=result.latency_ms,
         ))
@@ -94,8 +98,24 @@ def ask(body: AskIn, user: User = Depends(current_user), db: Session = Depends(g
     except Exception:  # logging must never break an answer
         db.rollback()
         logger.warning("could not record assistant query", exc_info=True)
-    return AskOut(**{**asdict(result), "citations": [asdict(c) for c in result.citations],
+    out = {k: v for k, v in asdict(result).items() if k not in ("evidence", "fact_lines", "fact_allow", "llm_usage")}
+    return AskOut(**{**out, "citations": [asdict(c) for c in result.citations],
                      "data_sources": [_data_source(d) for d in result.data_sources]})
+
+
+_composer_cache: dict = {}
+
+
+def composer_for(settings: Settings) -> Optional[llm.ClaudeComposer]:
+    """One Claude client per process (None when ANTHROPIC_API_KEY is not set)."""
+
+    if not settings.assistant_llm_configured:
+        return None
+    key = (settings.assistant_llm_model, settings.anthropic_key)
+    if key not in _composer_cache:
+        _composer_cache.clear()
+        _composer_cache[key] = llm.ClaudeComposer(settings)
+    return _composer_cache[key]
 
 
 def _data_source(d: dict) -> dict:
@@ -124,12 +144,25 @@ def source(chunk_id: int, user: User = Depends(current_user), db: Session = Depe
 
 
 @router.get("/v1/admin/rag/status")
-def status(_: User = Depends(require_admin), db: Session = Depends(get_db)):
+def status(_: User = Depends(require_admin), db: Session = Depends(get_db),
+           settings: Settings = Depends(settings_dep)):
     return {
         "documents": db.scalar(select(func.count(RagDocument.id))),
         "chunks": db.scalar(select(func.count(RagChunk.id))),
         "commit_sha": db.scalar(select(RagDocument.commit_sha).limit(1)),
         "queries_logged": db.scalar(select(func.count(RagQuery.id))),
         "retriever": "postgres_fts" if db.get_bind().dialect.name == "postgresql" else "sqlite_bm25",
-        "composer": "extractive",
+        "composer": "claude" if settings.assistant_llm_configured else "extractive",
+        "claude_model": settings.assistant_llm_model if settings.assistant_llm_configured else None,
+        "claude_usage_today": _usage_today(db),
     }
+
+
+def _usage_today(db: Session) -> dict:
+    from datetime import datetime, timezone
+
+    from db.models import AssistantLlmUsage
+
+    row = db.get(AssistantLlmUsage, (datetime.now(timezone.utc).date(), "global"))
+    return {"calls": row.calls, "input_tokens": row.input_tokens, "output_tokens": row.output_tokens} if row else \
+        {"calls": 0, "input_tokens": 0, "output_tokens": 0}
