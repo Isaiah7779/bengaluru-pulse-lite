@@ -14,4 +14,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install httpx==0.28.1
-      - run: python diag/tomtom_match_diag.py
+      - run: python diag/tomtom_match_diag2.py
