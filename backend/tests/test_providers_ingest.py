@@ -240,3 +240,35 @@ def test_scheduler_backs_off_when_provider_unavailable():
     assert t.failures == 2 and t.next_run - _time.monotonic() > 1800 * 3.9  # 4x interval
     t.schedule_after(True)
     assert t.failures == 0
+
+
+def test_tomtom_route_alternatives_are_returned_in_osrm_shape(monkeypatch):
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        leg = {"points": [{"latitude": 12.93, "longitude": 77.62}, {"latitude": 12.95, "longitude": 77.61},
+                          {"latitude": 12.95, "longitude": 77.61}, {"latitude": 13.03, "longitude": 77.59}]}
+        good = {"summary": {"lengthInMeters": 12000, "travelTimeInSeconds": 1800,
+                            "noTrafficTravelTimeInSeconds": 1200}, "legs": [leg]}
+        broken = {"summary": {"lengthInMeters": 0, "travelTimeInSeconds": 0}, "legs": [leg]}
+        return httpx.Response(200, json={"routes": [good, broken]})
+
+    monkeypatch.setattr(tomtom_module, "async_client",
+                        lambda timeout: httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=timeout))
+    provider = TomTomProvider(get_settings().model_copy(update={"tomtom_api_key": SecretStr("k")}))
+    routes = asyncio.run(provider.route_alternatives((12.93, 77.62), (13.03, 77.59), travel_mode="motorcycle"))
+    assert len(routes) == 1  # invalid route dropped, never padded
+    r = routes[0]
+    assert r["distance"] == 12000 and r["duration"] == 1200  # no-traffic time, like OSRM free-flow
+    assert r["geometry"]["coordinates"] == [[77.62, 12.93], [77.61, 12.95], [77.59, 13.03]]
+    assert r["source"] == "tomtom"
+    assert "travelMode=motorcycle" in seen["url"] and "maxAlternatives=2" in seen["url"]
+
+
+def test_tomtom_route_alternatives_with_no_route_raise(monkeypatch):
+    monkeypatch.setattr(tomtom_module, "async_client",
+                        lambda timeout: httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"routes": []})), timeout=timeout))
+    provider = TomTomProvider(get_settings().model_copy(update={"tomtom_api_key": SecretStr("k")}))
+    with pytest.raises(ProviderError):
+        asyncio.run(provider.route_alternatives((12.93, 77.62), (13.03, 77.59)))

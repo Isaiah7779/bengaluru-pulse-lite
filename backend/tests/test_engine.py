@@ -7,7 +7,7 @@ import pytest
 
 from core.errors import AppError, UpstreamUnavailable
 from core.settings import get_settings
-from providers.tomtom import ProviderUnavailable
+from providers.tomtom import ProviderError, ProviderUnavailable
 from routing.engine import RoutingEngine, corridor_waypoints
 from routing.schemas import RouteRequestV2
 
@@ -435,11 +435,80 @@ def test_osrm_circuit_breaker_fails_fast_after_connection_failure(monkeypatch):
         raise httpx.ConnectError("refused", request=request)
 
     monkeypatch.setattr(osrm_client, "async_client", lambda timeout: httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=timeout))
+    monkeypatch.setattr(osrm_client, "RETRY_DELAY_S", 0.0)
     client = OSRMClient("http://osrm-dead.test")
     with pytest.raises(OSRMError):
         asyncio.run(client.nearest(12.97, 77.59))
     start = _time.monotonic()
     with pytest.raises(OSRMError, match="recent connection failure"):
         asyncio.run(client.nearest(12.97, 77.59))
-    assert calls["n"] == 1 and _time.monotonic() - start < 0.1
+    assert calls["n"] == 2 and _time.monotonic() - start < 0.1  # first call retried once, then breaker
+    assert client.last_error == "ConnectError: refused"
     assert asyncio.run(client.health()) is False
+
+
+def test_osrm_retries_once_after_a_single_connection_failure(monkeypatch):
+    import httpx
+
+    from routing import osrm_client
+    from routing.osrm_client import OSRMClient
+
+    calls = {"n": 0}
+
+    def handler(request):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx.ConnectError("reset", request=request)
+        return httpx.Response(200, json={"code": "Ok", "waypoints": [{"distance": 1.0}]})
+
+    monkeypatch.setattr(osrm_client, "RETRY_DELAY_S", 0.0)
+    monkeypatch.setattr(osrm_client, "async_client", lambda timeout: httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=timeout))
+    assert asyncio.run(OSRMClient("http://osrm-flaky.test").health()) is True
+    assert calls["n"] == 2
+
+
+class FallbackTomTom(FakeTomTom):
+    """FakeTomTom that also plans routes (labelled fixture)."""
+
+    def __init__(self, routes, **kw):
+        super().__init__(**kw)
+        self.routes = routes
+        self.route_calls = []
+
+    async def route_alternatives(self, origin, destination, *, travel_mode="car", max_alternatives=2, purpose=""):
+        self.route_calls.append(travel_mode)
+        if isinstance(self.routes, Exception):
+            raise self.routes
+        return [{**r, "legs": [], "source": "tomtom"} for r in self.routes]
+
+
+def test_unreachable_osrm_falls_back_to_tomtom_routes_labelled_honestly():
+    tomtom = FallbackTomTom([osrm_route(DIRECT), osrm_route(EAST)])
+    osrm = FakeOSRM([], fail=True)
+    res = plan(engine(osrm, tomtom), req(vehicle="motorcycle"))
+    assert tomtom.route_calls == ["motorcycle"]
+    assert len(osrm.calls) == 1  # no via-route requests against the dead server
+    assert {r.origin_kind for r in res.routes} <= {"tomtom_primary", "tomtom_alternative"}
+    by_name = {s.name: s for s in res.data_sources}
+    assert by_name["osrm"].status == "unavailable" and "ConnectError" in by_name["osrm"].detail
+    assert by_name["routing_fallback"].status == "ok" and "TomTom" in by_name["routing_fallback"].detail
+    assert any("TomTom's routing service" in w for w in res.warnings)
+    assert "TomTom" in res.reference_description
+
+
+def test_walk_and_bicycle_never_fall_back_to_tomtom():
+    tomtom = FallbackTomTom([osrm_route(DIRECT)])
+    for vehicle in ("walk", "bicycle"):
+        with pytest.raises(UpstreamUnavailable, match="unreachable"):
+            plan(engine(FakeOSRM([], fail=True), tomtom), req(vehicle=vehicle))
+    assert tomtom.route_calls == []
+
+
+def test_fallback_can_be_switched_off_and_reports_both_failures():
+    tomtom = FallbackTomTom([osrm_route(DIRECT)])
+    with pytest.raises(UpstreamUnavailable, match="unreachable"):
+        plan(engine(FakeOSRM([], fail=True), tomtom, tomtom_route_fallback=False), req())
+    assert tomtom.route_calls == []
+    failing = FallbackTomTom(ProviderError("TomTom routing network error (ConnectError)"))
+    with pytest.raises(UpstreamUnavailable, match="fallback also failed"):
+        plan(engine(FakeOSRM([], fail=True), failing), req())
