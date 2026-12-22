@@ -100,13 +100,68 @@ test("a sleeping server shows a retry card instead of an endless skeleton", asyn
     render(<App />);
     expect(screen.getByLabelText("Loading your account")).toBeInTheDocument();
     await act(async () => {
-      jest.advanceTimersByTime(45000);
+      jest.advanceTimersByTime(90000);
     });
     expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
     expect(screen.getByText(/server is waking up/i)).toBeInTheDocument();
   } finally {
     jest.useRealTimers();
   }
+});
+
+test("a waking server's quick network errors are retried until it answers", async () => {
+  jest.useFakeTimers();
+  try {
+    setToken("t");
+    // Like Render's "loading" page: no CORS headers, so fetch fails at once.
+    let calls = 0;
+    respond({ "/v1/auth/me": ME_USER });
+    const awake = global.fetch;
+    global.fetch = jest.fn(async (url, opts) => {
+      calls += 1;
+      if (calls < 3) throw new TypeError("Failed to fetch");
+      return awake(url, opts);
+    });
+    render(<App />);
+    expect(await screen.findByText(/waking the server/i)).toBeInTheDocument();
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(4000);
+      });
+    }
+    await waitFor(() => expect(screen.queryByLabelText("Loading your account")).not.toBeInTheDocument());
+    expect(screen.queryByText(/couldn.t open your account/i)).not.toBeInTheDocument();
+    expect(awake.mock.calls[0][0]).toContain("/v1/auth/me");
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("a server that never wakes ends on the retry card, not 'check your connection'", async () => {
+  jest.useFakeTimers();
+  try {
+    setToken("t");
+    global.fetch = jest.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    render(<App />);
+    for (let i = 0; i < 25; i += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(4000);
+      });
+    }
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.getByText(/server is waking up/i)).toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("api errors from the running API are not retried as a waking server", async () => {
+  const { apiWhileWaking } = require("./api/client");
+  respond({ "POST /v1/auth/login": [401, { error: { code: "invalid_credentials", message: "Wrong e-mail or password" } }] });
+  await expect(apiWhileWaking("/v1/auth/login", { method: "POST", body: {}, auth: false })).rejects.toMatchObject({ code: "invalid_credentials" });
+  expect(global.fetch).toHaveBeenCalledTimes(1);
 });
 
 test("api client surfaces the server's safe error message", async () => {
