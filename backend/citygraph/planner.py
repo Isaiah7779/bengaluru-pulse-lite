@@ -24,7 +24,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from citygraph.dijkstra import INF, dijkstra
+from citygraph.dijkstra import INF, bidirectional_dijkstra, dijkstra
 from citygraph.graph import RoadGraph
 from citygraph.live_traffic import TrafficSnapshot
 
@@ -198,8 +198,13 @@ def plan_route(
 
     times = edge_times(graph, snap)
     t0 = time.perf_counter()
-    best = dijkstra(graph, o, d, [t.seconds for t in times], record_order=include_explored > 0)
+    weights = [t.seconds for t in times]
+    best = bidirectional_dijkstra(graph, o, d, weights, record_order=include_explored > 0)
     search_ms = (time.perf_counter() - t0) * 1000
+    # Plain one-directional Dijkstra on the same weights, for the comparison shown on the page.
+    t1 = time.perf_counter()
+    plain = dijkstra(graph, o, d, weights, record_order=include_explored > 0)
+    plain_ms = (time.perf_counter() - t1) * 1000
     if not best.found:
         raise PlanError("No drivable path joins these two points inside the Whitefield graph.")
 
@@ -212,7 +217,13 @@ def plan_route(
     live_used = any(t.source in ("live", "estimate") for t in times)
     result: Dict = {
         "area": graph.area,
-        "algorithm": "Dijkstra (binary heap), edge weight = travel time in seconds",
+        "algorithm": "Bidirectional Dijkstra (binary heaps), edge weight = travel time in seconds",
+        "search_comparison": {
+            "bidirectional": {"junctions_settled": best.settled, "search_ms": round(search_ms, 1)},
+            "one_directional": {"junctions_settled": plain.settled, "search_ms": round(plain_ms, 1)},
+            "same_travel_time": abs(plain.cost - best.cost) <= 1e-6 * max(1.0, best.cost),
+            "settled_saving": round(1 - best.settled / plain.settled, 3) if plain.settled else None,
+        },
         "traffic": {
             "live": live_used,
             "fetched_at": snap.fetched_at.isoformat() if snap and snap.fetched_at else None,
@@ -252,8 +263,13 @@ def plan_route(
     }
     result["attribution"] = [a for a in result["attribution"] if a]
     if include_explored:
-        order = best.explore_order
+        # [lat, lon, side]: side 0 = searched from the start, 1 = from the destination
+        order, sides = best.explore_order, best.explore_side
         stride = max(1, len(order) // include_explored)
-        result["route"]["explored"] = [list(graph.nodes[n]) for n in order[::stride]]
+        result["route"]["explored"] = [[*graph.nodes[n], sides[i]] for i, n in enumerate(order) if i % stride == 0]
+        # the same sample of the one-directional search, so the page can replay both
+        p_order = plain.explore_order
+        p_stride = max(1, len(p_order) // include_explored)
+        result["route"]["explored_one_directional"] = [list(graph.nodes[n]) for n in p_order[::p_stride]]
     return result
 

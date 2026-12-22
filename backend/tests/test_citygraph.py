@@ -357,3 +357,48 @@ def test_steps_carry_their_own_line(graph):
     assert all(len(s["coordinates"]) >= 2 for s in steps)
     assert steps[0]["coordinates"][0] == r["route"]["coordinates"][0]
     assert steps[-1]["coordinates"][-1] == r["route"]["coordinates"][-1]
+
+
+def test_bidirectional_matches_dijkstra_on_whitefield(graph):
+    from citygraph.dijkstra import bidirectional_dijkstra
+
+    rnd = random.Random(3)
+    w = [e.length_m / (TYPICAL_SPEED_KMPH[e.road_class] / 3.6) for e in graph.edges]
+    fewer = 0
+    for _ in range(150):
+        a, b = rnd.randrange(len(graph.nodes)), rnd.randrange(len(graph.nodes))
+        one, two = dijkstra(graph, a, b, w), bidirectional_dijkstra(graph, a, b, w)
+        assert one.found and two.found
+        assert two.cost == pytest.approx(one.cost, abs=1e-6)
+        assert sum(w[e] for e in two.edges) == pytest.approx(two.cost)
+        if a != b:
+            assert graph.edges[two.edges[0]].u == a and graph.edges[two.edges[-1]].v == b
+        for x, y in zip(two.edges, two.edges[1:]):
+            assert graph.edges[x].v == graph.edges[y].u  # one-way streets kept
+        fewer += two.settled < one.settled
+    assert fewer > 100  # it usually searches fewer junctions
+
+
+def test_bidirectional_on_tiny_graphs_and_closures():
+    from citygraph.dijkstra import bidirectional_dijkstra
+
+    for seed in range(5):
+        g = _tiny_graph(seed=seed)
+        w = [e.length_m for e in g.edges]
+        ref = _bellman_ford(g, 0, w)
+        for t in range(len(g.nodes)):
+            r = bidirectional_dijkstra(g, 0, t, w, record_order=True)
+            assert r.cost == pytest.approx(ref[t])
+            assert set(r.explore_side) <= {0, 1}
+    g = _tiny_graph()
+    w = [INF] * len(g.edges)  # every road closed
+    assert not bidirectional_dijkstra(g, 0, 5, w).found
+
+
+def test_route_reports_both_searches(graph):
+    r = plan_route(graph, ITPL, VARTHUR_KODI, None, include_explored=200)
+    cmp = r["search_comparison"]
+    assert cmp["same_travel_time"] is True
+    assert cmp["bidirectional"]["junctions_settled"] < cmp["one_directional"]["junctions_settled"]
+    assert {p[2] for p in r["route"]["explored"]} == {0, 1}
+    assert r["route"]["explored_one_directional"]

@@ -55,6 +55,7 @@ export default function StreetsPage() {
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState(null);
+  const [replay, setReplay] = useState(null); // which search the map replays: { mode, points }
 
   useEffect(() => {
     apiWhileWaking(`/v1/graph-routing/${AREA}`)
@@ -72,6 +73,7 @@ export default function StreetsPage() {
         { onWaiting: () => setBusy("Waking the server (free hosting sleeps when idle)…") },
       );
       setResult(r);
+      setReplay({ mode: "bi", points: r.route.explored });
     } catch (e) {
       setResult(null);
       setError(e.message);
@@ -86,6 +88,7 @@ export default function StreetsPage() {
       setStart(p);
       setDest(null);
       setResult(null);
+      setReplay(null);
       return;
     }
     setDest(p);
@@ -105,6 +108,13 @@ export default function StreetsPage() {
   const shortest = result && result.compare.shortest_distance;
   const noTraffic = result && result.compare.chosen_without_traffic;
   const share = route ? route.length_share_by_source : {};
+  const search = result && result.search_comparison;
+  const replayAs = (mode) => {
+    if (!route) return;
+    const pts = mode === "bi" ? route.explored : route.explored_one_directional;
+    // a fresh array restarts the animation even when the same search is chosen again
+    if (pts) setReplay({ mode, points: pts.map((p) => (mode === "bi" ? p : [p[0], p[1], 0])) });
+  };
   const hint =
     busy || (!start ? "Click the map to set the start (A)." : !dest ? "Now click the destination (B)." : "Click again to start a new trip.");
 
@@ -119,14 +129,14 @@ export default function StreetsPage() {
         </div>
         <p className="page-lede">
           Every drivable road in Whitefield, residential lanes included, is a graph: junctions are nodes, roads are edges and each edge weighs its
-          travel time. Our own Dijkstra search spreads out from the start, junction by junction, and finds the quickest path. Live TomTom speeds set
+          travel time. Two Dijkstra searches, one from each end, spread out junction by junction and meet on the quickest path. Live TomTom speeds set
           the time wherever TomTom has them.
         </p>
       </header>
 
       <div className="streets-grid">
         <div className="map-frame streets-map">
-          <GraphMap bbox={bbox} start={start} destination={dest} result={result} onPick={pick} />
+          <GraphMap bbox={bbox} start={start} destination={dest} result={result} onPick={pick} explored={replay && replay.points} />
           <div className="map-legend">
             {["live", "estimate", "typical"].map((k) => (
               <span key={k}>
@@ -138,6 +148,20 @@ export default function StreetsPage() {
               <i className="lg-line" style={{ borderTopColor: "var(--ink)", borderTopStyle: "dashed", borderTopWidth: 3 }} />
               Shortest distance
             </span>
+            {replay && (
+              <>
+                <span>
+                  <i className="lg-dot" style={{ background: "#5925B5", opacity: 0.6 }} />
+                  Searched from A
+                </span>
+                {replay.mode === "bi" && (
+                  <span>
+                    <i className="lg-dot" style={{ background: "#F47735", opacity: 0.6 }} />
+                    Searched from B
+                  </span>
+                )}
+              </>
+            )}
           </div>
         </div>
 
@@ -183,7 +207,11 @@ export default function StreetsPage() {
               <div className="stat">
                 <p className="eyebrow">Junctions searched</p>
                 <b>{route.junctions_settled.toLocaleString("en-IN")}</b>
-                <span>in {route.search_ms} ms on the server</span>
+                <span>
+                  {search
+                    ? `vs ${search.one_directional.junctions_settled.toLocaleString("en-IN")} searching from one end`
+                    : `in ${route.search_ms} ms on the server`}
+                </span>
               </div>
               <div className="stat">
                 <p className="eyebrow">Route on live speeds</p>
@@ -223,7 +251,40 @@ export default function StreetsPage() {
           </section>
 
           <section className="panel">
-            <div className="panel-head">
+            {search && (
+              <>
+                <div className="panel-head">
+                  <h3>Bidirectional search</h3>
+                  <span className="muted small">{search.same_travel_time ? "same travel time, checked" : "times differ"}</span>
+                </div>
+                <p className="small" style={{ marginTop: 0 }}>
+                  Two Dijkstra searches run at once, one from A along the roads and one from B against them, and stop where they meet. They find the
+                  same quickest route as one search from A, while checking {pct(search.settled_saving)} fewer junctions on this trip.
+                </p>
+                {[
+                  ["bi", "Bidirectional", search.bidirectional],
+                  ["one", "One-directional", search.one_directional],
+                ].map(([mode, label, s]) => (
+                  <div className="streets-bar" key={mode}>
+                    <span>{label}</span>
+                    <i style={{ width: `${(s.junctions_settled / search.one_directional.junctions_settled) * 100}%` }} />
+                    <b>{s.junctions_settled.toLocaleString("en-IN")}</b>
+                  </div>
+                ))}
+                <p className="muted small">
+                  Junctions searched. Server time: {search.bidirectional.search_ms} ms vs {search.one_directional.search_ms} ms.
+                </p>
+                <div className="streets-replay" role="group" aria-label="Replay a search on the map">
+                  <button type="button" className={`chip-btn ${replay && replay.mode === "bi" ? "on" : ""}`} onClick={() => replayAs("bi")}>
+                    Replay bidirectional
+                  </button>
+                  <button type="button" className={`chip-btn ${replay && replay.mode === "one" ? "on" : ""}`} onClick={() => replayAs("one")}>
+                    Replay one-directional
+                  </button>
+                </div>
+              </>
+            )}
+            <div className="panel-head" style={search ? { marginTop: 16 } : undefined}>
               <h3>Why this route</h3>
             </div>
             <table className="table">

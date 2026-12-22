@@ -56,7 +56,7 @@ function useReveal(points) {
   return n;
 }
 
-export default function GraphMap({ bbox, start, destination, result, onPick }) {
+export default function GraphMap({ bbox, start, destination, result, onPick, explored }) {
   const [basemap, setBasemap] = useState(loadBasemapChoice);
   const bounds = useMemo(
     () => [
@@ -66,7 +66,6 @@ export default function GraphMap({ bbox, start, destination, result, onPick }) {
     [bbox.south, bbox.west, bbox.north, bbox.east],
   );
   const route = result && result.route;
-  const explored = route && route.explored;
   const shown = useReveal(explored);
   const done = !explored || shown >= explored.length;
   const shortest = result && result.compare.shortest_distance;

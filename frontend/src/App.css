@@ -717,3 +717,5 @@ button.small { min-height: 36px; padding: 6px 16px; }
   .streets-grid { grid-template-columns: minmax(0, 1fr); }
   .streets-map { height: 58vh; min-height: 380px; }
 }
+.streets-replay { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.streets-replay .chip-btn.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
