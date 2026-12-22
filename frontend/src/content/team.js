@@ -2,9 +2,20 @@
 //
 // Only add verified details supplied by the team themselves. Leave the list empty rather
 // than publishing placeholder people. Each entry:
-//   { name: "Full name", role: "e.g. Backend & routing", contribution: "One sentence on what they built.",
-//     links: [{ label: "GitHub", href: "https://github.com/..." }] }   // links optional
-export const TEAM = [];
+//   { name: "Full name", photo: "team/first-name.jpg", department: "Dept. of ...", role: "e.g. Backend & routing",
+//     contribution: "One sentence on what they built.",
+//     links: [{ label: "GitHub", href: "https://github.com/..." }] }
+// photo, department, role, contribution and links are optional. A photo path is relative to
+// frontend/public (put the file in public/team/). Without a photo the card shows initials.
+const DEPT = "Dept. of AI & ML";
+const ABOUT = "Developer and contributor to Bengaluru Pulse.";
+
+export const TEAM = [
+  { name: "Isaiah Melvin Issac", department: DEPT, contribution: ABOUT },
+  { name: "Mourya Reddy V", department: DEPT, contribution: ABOUT },
+  { name: "S Akshita Sai", department: DEPT, contribution: ABOUT },
+  { name: "Thejashwini R", department: DEPT, contribution: ABOUT },
+];
 
 // Optional project context, e.g. { institution: "...", programme: "...", guide: "..." }.
 // Leave fields empty (null) until confirmed.

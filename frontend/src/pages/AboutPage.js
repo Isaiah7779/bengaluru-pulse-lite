@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useAuth } from "../auth/AuthContext";
 import Icon from "../components/Icons";
 import { PROJECT_CONTEXT, TEAM } from "../content/team";
@@ -47,6 +48,25 @@ function initials(name) {
     .join("");
 }
 
+function TeamPhoto({ member, index }) {
+  const [failed, setFailed] = useState(false);
+  const src = member.photo && !failed ? `${process.env.PUBLIC_URL || ""}/${member.photo.replace(/^\//, "")}` : null;
+  return (
+    <div className={`team-photo team-photo--${index % 4}`}>
+      {src ? (
+        <img src={src} alt={`Portrait of ${member.name}`} loading="lazy" onError={() => setFailed(true)} />
+      ) : (
+        <span className="team-initials" aria-hidden="true">
+          {initials(member.name)}
+        </span>
+      )}
+      <span className="team-index" aria-hidden="true">
+        {String(index + 1).padStart(2, "0")}
+      </span>
+    </div>
+  );
+}
+
 function Team() {
   const context = [PROJECT_CONTEXT.programme, PROJECT_CONTEXT.institution].filter(Boolean).join(" · ");
   return (
@@ -59,13 +79,12 @@ function Team() {
       {PROJECT_CONTEXT.guide && <p className="muted">Project guide: {PROJECT_CONTEXT.guide}</p>}
       {TEAM.length ? (
         <ul className="team-grid">
-          {TEAM.map((m) => (
+          {TEAM.map((m, i) => (
             <li className="team-card" key={m.name}>
-              <span className="team-avatar" aria-hidden="true">
-                {initials(m.name)}
-              </span>
-              <div>
+              <TeamPhoto member={m} index={i} />
+              <div className="team-body">
                 <p className="team-name">{m.name}</p>
+                {m.department && <p className="team-dept">{m.department}</p>}
                 {m.role && <p className="team-role">{m.role}</p>}
                 {m.contribution && <p className="team-text">{m.contribution}</p>}
                 {m.links?.length > 0 && (
