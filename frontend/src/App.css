@@ -231,9 +231,25 @@ button.small { min-height: 36px; padding: 6px 16px; }
 .nav-map.is-docked .intro { padding: 12px 14px; border-radius: 16px; border: 1px solid var(--line); }
 .nav-map.is-docked .map-layers { left: 420px; }
 .nav-map.is-docked .map-legend { left: auto; right: 14px; }
-.map { height: 100%; width: 100%; background: #e9e1d4; }
+.map { height: 100%; width: 100%; background: #eef0f2; }
+.map.basemap-dark { background: #1f2328; }
 .map.picking, .map.picking .leaflet-interactive { cursor: crosshair; }
-.map .leaflet-tile-pane { filter: sepia(0.22) saturate(0.82) hue-rotate(-8deg) brightness(1.02) contrast(0.96); }
+.basemap-switcher {
+  display: flex; flex-direction: column; gap: 2px; padding: 3px;
+  background: var(--glass, rgba(252, 248, 241, 0.92)); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow);
+}
+.basemap-switcher button {
+  display: flex; align-items: center; gap: 6px; min-height: 0; padding: 6px 10px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--ink); font: 500 12px/1.2 var(--sans); cursor: pointer;
+}
+.basemap-switcher button:hover { background: rgba(0, 0, 0, 0.06); }
+.basemap-switcher button.on { background: var(--ink); color: var(--paper); }
+.basemap-switcher button:focus-visible { outline: 2px solid var(--violet); outline-offset: 1px; }
+.basemap-switcher .swatch { width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.25); }
+.basemap-switcher .swatch-liberty { background: linear-gradient(135deg, #f6efe2 50%, #9fd0a0 50%); }
+.basemap-switcher .swatch-positron { background: #f3f3f1; }
+.basemap-switcher .swatch-dark { background: #2b2f36; }
 .leaflet-container { font: 13px/1.4 var(--sans); }
 .leaflet-bar { border: 1px solid var(--line-strong) !important; border-radius: 14px !important; overflow: hidden; box-shadow: var(--shadow) !important; }
 .leaflet-bar a { background: var(--paper) !important; color: var(--ink) !important; border-bottom-color: var(--line) !important; }
