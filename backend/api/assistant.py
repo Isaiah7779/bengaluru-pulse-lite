@@ -1,14 +1,16 @@
 """V3 assistant endpoints (docs/v3/ADR-0001-rag-mvp.md).
 
-Signed-in users only (`current_user`, even when API_AUTH_REQUIRED=false). The assistant
-quotes project documentation; it never computes routes, ETAs, traffic or forecasts.
+Signed-in users only (`current_user`, even when API_AUTH_REQUIRED=false). Deterministic
+intent rules send live-traffic, comparison, forecast and weather questions to the facts
+lane (TomTom readings, the forecast registry, Open-Meteo) and "how does it work" questions
+to documentation retrieval. It never computes routes or ETAs and never invents values.
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import asdict
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -42,6 +44,17 @@ class CitationOut(BaseModel):
     measured_on: Optional[str] = None
 
 
+class DataSourceOut(BaseModel):
+    """One fact the answer quotes: kind is live_observation | historical_observation |
+    ml_prediction | weather_observation."""
+
+    kind: str
+    provider: str
+    label: str
+    observed_at: Optional[str] = None
+    details: Dict[str, Any] = {}
+
+
 class AskOut(BaseModel):
     answer: str
     refused: bool
@@ -53,6 +66,9 @@ class AskOut(BaseModel):
     composer: str
     disclaimer: str
     latency_ms: float
+    intent: Optional[str] = None
+    data_sources: List[DataSourceOut] = []
+    as_of: Optional[str] = None
 
 
 @router.post("/v1/assistant/ask", response_model=AskOut)
@@ -63,7 +79,7 @@ def ask(body: AskIn, user: User = Depends(current_user), db: Session = Depends(g
         raise AppError("Too many assistant questions; try again in a few minutes", code="rate_limited", status_code=429)
     limiter.record_failure(key)  # counts every request
 
-    result = answer.ask(db, body.question, k=settings.rag_top_k)
+    result = answer.ask(db, body.question, k=settings.rag_top_k, settings=settings)
     try:
         db.add(RagQuery(
             endpoint="ask",
@@ -78,7 +94,13 @@ def ask(body: AskIn, user: User = Depends(current_user), db: Session = Depends(g
     except Exception:  # logging must never break an answer
         db.rollback()
         logger.warning("could not record assistant query", exc_info=True)
-    return AskOut(**{**asdict(result), "citations": [asdict(c) for c in result.citations]})
+    return AskOut(**{**asdict(result), "citations": [asdict(c) for c in result.citations],
+                     "data_sources": [_data_source(d) for d in result.data_sources]})
+
+
+def _data_source(d: dict) -> dict:
+    core = {"kind", "provider", "label", "observed_at"}
+    return {**{k: d.get(k) for k in core}, "details": {k: v for k, v in d.items() if k not in core}}
 
 
 @router.get("/v1/assistant/sources/{chunk_id}")

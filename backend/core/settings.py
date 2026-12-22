@@ -144,6 +144,10 @@ class Settings(BaseSettings):
     # Load backend/assistant/corpus_snapshot.json into rag_* tables at startup (deployments
     # have no git checkout or docs/ to ingest from). Unchanged documents are skipped.
     rag_load_snapshot_on_start: bool = True
+    # Facts lane (assistant/facts.py): a collected TomTom reading older than this is
+    # refreshed with one on-demand Flow Segment request (quota-guarded) before answering.
+    rag_live_max_age_minutes: int = 40
+    rag_live_tomtom_enabled: bool = True
 
     # -- legacy ML artifacts -------------------------------------------------
     traffic_model_path: str = "traffic_model_tuned.pkl"

@@ -13,7 +13,7 @@ The assistant is a reader. These components remain the only sources of their out
 | ETAs, distances, delays | `RouteResponseV2` fields (TomTom timing or OSRM free-flow) | Quote them with their `eta_basis` | Compute, adjust, round into a different value, or estimate any time |
 | Ranking and recommendation | `routing/scoring.py`, `preference_applied` | Explain the documented ranking key and score components | Re-rank, override `recommended`, or weigh factors differently |
 | Shortcut / longcut labels | `routing/classification.py` | Quote the label and its signed differences | Relabel a route |
-| Current traffic | `traffic_observations` via the state engine | Quote with `observed_at` and fresh/stale status | Describe roads that have no monitored point, or treat a stale reading as current |
+| Current traffic | `traffic_observations` via the state engine; when the collected reading is older than `RAG_LIVE_MAX_AGE_MINUTES` (40), one on-demand TomTom Flow Segment request per monitored point, quota-guarded (added 2026-11-06 at the owner's request, see [INTENT_ROUTING.md](INTENT_ROUTING.md)) | Quote with `observed_at` and fresh/stale status | Describe roads that have no monitored point, or treat a stale reading as current |
 | Incidents | `incidents` with `status = published`, `active = true` | Quote category, road, time, source | Mention pending or rejected reports |
 | Weather | `weather/service.py` | Quote with time and Open-Meteo attribution | Claim weather changes travel times (V2 does not) |
 | Forecasts | `forecasting/predictor.py` (active, evaluated model only) | Quote a served forecast with its model version and horizon | Produce any forecast, trend or "usually" statement not backed by a served forecast or a cited document |
@@ -35,6 +35,7 @@ The assistant is a reader. These components remain the only sources of their out
    to the right feature. Refusal categories:
    * `prediction_unavailable`: asks for a forecast the predictor does not serve.
    * `no_live_data`: asks for current conditions where none are collected.
+   * `no_historical_data`: asks about a past window with too few collected readings (added 2026-11-06).
    * `fabrication_request`: asks the assistant to invent, guess or "assume" numbers.
    * `out_of_scope`: unrelated to Bengaluru Pulse, routing or traffic, as decided by the
      scope check ([SCOPE_CHECK.md](SCOPE_CHECK.md)); fixed template, no retrieval.
