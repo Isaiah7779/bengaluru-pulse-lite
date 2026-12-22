@@ -54,7 +54,20 @@ def create_app() -> FastAPI:
 
     from fastapi import Depends
 
-    from api import admin, assistant, auth, community, forecast_api, geocode, health, legacy, me, routing_api, traffic_api
+    from api import (
+        admin,
+        assistant,
+        auth,
+        citygraph_api,
+        community,
+        forecast_api,
+        geocode,
+        health,
+        legacy,
+        me,
+        routing_api,
+        traffic_api,
+    )
     from api.deps import app_access
 
     # Endpoint classes (see docs/AUTHENTICATION.md):
@@ -65,7 +78,7 @@ def create_app() -> FastAPI:
     # No internal service calls the HTTP API: the collector writes to PostgreSQL directly.
     for module in (health, auth, admin):
         app.include_router(module.router)
-    for module in (me, routing_api, geocode, traffic_api, forecast_api, community, legacy):
+    for module in (me, routing_api, citygraph_api, geocode, traffic_api, forecast_api, community, legacy):
         app.include_router(module.router, dependencies=[Depends(app_access)])
     # Assistant: every endpoint also requires a signed-in user itself (docs/v3/RAG_SAFETY.md §5).
     app.include_router(assistant.router, dependencies=[Depends(app_access)])

@@ -37,6 +37,7 @@ data/osm/
 data/
 # ...but not application source folders named "data"
 !frontend/src/data/
+!backend/citygraph/data/
 backend/runtime/
 backend/models/
 
