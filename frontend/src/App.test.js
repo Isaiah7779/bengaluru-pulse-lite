@@ -84,6 +84,86 @@ test("an expired session returns to the sign-in screen", async () => {
   expect(await screen.findByRole("heading", { name: "Welcome back" })).toBeInTheDocument();
 });
 
+test("a sleeping server shows a retry card instead of an endless skeleton", async () => {
+  jest.useFakeTimers();
+  try {
+    setToken("t");
+    // Like a cold-starting backend: the request only ends when the app aborts it.
+    global.fetch = jest.fn(
+      (url, opts = {}) =>
+        new Promise((_, reject) => {
+          const abort = () => reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          if (opts.signal?.aborted) abort();
+          else opts.signal?.addEventListener("abort", abort);
+        })
+    );
+    render(<App />);
+    expect(screen.getByLabelText("Loading your account")).toBeInTheDocument();
+    await act(async () => {
+      jest.advanceTimersByTime(90000);
+    });
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.getByText(/server is waking up/i)).toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("a waking server's quick network errors are retried until it answers", async () => {
+  jest.useFakeTimers();
+  try {
+    setToken("t");
+    // Like Render's "loading" page: no CORS headers, so fetch fails at once.
+    let calls = 0;
+    respond({ "/v1/auth/me": ME_USER });
+    const awake = global.fetch;
+    global.fetch = jest.fn(async (url, opts) => {
+      calls += 1;
+      if (calls < 3) throw new TypeError("Failed to fetch");
+      return awake(url, opts);
+    });
+    render(<App />);
+    expect(await screen.findByText(/waking the server/i)).toBeInTheDocument();
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(4000);
+      });
+    }
+    await waitFor(() => expect(screen.queryByLabelText("Loading your account")).not.toBeInTheDocument());
+    expect(screen.queryByText(/couldn.t open your account/i)).not.toBeInTheDocument();
+    expect(awake.mock.calls[0][0]).toContain("/v1/auth/me");
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("a server that never wakes ends on the retry card, not 'check your connection'", async () => {
+  jest.useFakeTimers();
+  try {
+    setToken("t");
+    global.fetch = jest.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    render(<App />);
+    for (let i = 0; i < 25; i += 1) {
+      await act(async () => {
+        jest.advanceTimersByTime(4000);
+      });
+    }
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.getByText(/server is waking up/i)).toBeInTheDocument();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("api errors from the running API are not retried as a waking server", async () => {
+  const { apiWhileWaking } = require("./api/client");
+  respond({ "POST /v1/auth/login": [401, { error: { code: "invalid_credentials", message: "Wrong e-mail or password" } }] });
+  await expect(apiWhileWaking("/v1/auth/login", { method: "POST", body: {}, auth: false })).rejects.toMatchObject({ code: "invalid_credentials" });
+  expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+
 test("api client surfaces the server's safe error message", async () => {
   respond({ "/v1/routes": [503, { error: { code: "routing_engine_unavailable", message: "Routing engine unreachable" } }] });
   await expect(api("/v1/routes")).rejects.toMatchObject({ status: 503, code: "routing_engine_unavailable", message: "Routing engine unreachable" });

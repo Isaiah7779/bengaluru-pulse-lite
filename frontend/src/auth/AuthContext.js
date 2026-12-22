@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, getToken, setToken, setTokenProvider, setUnauthorizedHandler } from "../api/client";
+import { api, ApiError, apiWhileWaking, getToken, isWakingError, setToken, setTokenProvider, setUnauthorizedHandler } from "../api/client";
 import { authMessage, firebaseEnabled, loadFirebase } from "./firebase";
 
 const AuthContext = createContext(null);
@@ -17,6 +17,11 @@ export function passwordProblems(pw) {
   return problems;
 }
 
+// A sleeping free-plan server usually answers within a minute; give it a little longer.
+const PROFILE_TIMEOUT_MS = 90000;
+const WAKING_MESSAGE =
+  "The server is waking up (it sleeps when nobody has used it for a while). Wait about a minute, then tap Try again.";
+
 export function AuthProvider({ children }) {
   const mode = firebaseEnabled ? "firebase" : "legacy";
   const [state, setState] = useState(() => ({
@@ -24,6 +29,7 @@ export function AuthProvider({ children }) {
     user: null,
     email: null,
     error: null,
+    waking: false, // true while we wait for a sleeping server to answer
   }));
   const fb = useRef(null);
 
@@ -31,14 +37,26 @@ export function AuthProvider({ children }) {
 
   // ---- shared: load the backend profile for the current credentials ----------------
   const loadProfile = useCallback(async () => {
+    // The backend runs on a free host that sleeps when idle; waking it can take a minute.
+    // Without a deadline the sign-in card would stay a skeleton forever.
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), PROFILE_TIMEOUT_MS);
     try {
-      const user = await api("/v1/auth/me");
+      const user = await apiWhileWaking(
+        "/v1/auth/me",
+        { signal: ctrl.signal },
+        { deadlineMs: PROFILE_TIMEOUT_MS, onWaiting: () => set({ waking: true }) }
+      );
       set({ status: "ready", user, error: null });
     } catch (err) {
-      if (err instanceof ApiError && err.code === "account_link_required") set({ status: "link", user: null, error: null });
+      if ((err && err.name === "AbortError") || isWakingError(err)) set({ status: "error", user: null, error: WAKING_MESSAGE });
+      else if (err instanceof ApiError && err.code === "account_link_required") set({ status: "link", user: null, error: null });
       else if (err instanceof ApiError && err.code === "email_not_verified") set({ status: "unverified", user: null });
       else if (err instanceof ApiError && err.status === 401) set({ status: "signedOut", user: null, error: err.message });
       else set({ status: "error", user: null, error: err.message });
+    } finally {
+      clearTimeout(timer);
+      set({ waking: false });
     }
   }, [set]);
 
@@ -102,7 +120,14 @@ export function AuthProvider({ children }) {
   const signIn = useCallback(
     async (email, password) => {
       if (mode === "legacy") {
-        const res = await api("/v1/auth/login", { method: "POST", body: { email, password }, auth: false });
+        let res;
+        try {
+          res = await apiWhileWaking("/v1/auth/login", { method: "POST", body: { email, password }, auth: false }, { onWaiting: () => set({ waking: true }) });
+        } catch (err) {
+          throw isWakingError(err) ? new ApiError(0, "network_error", WAKING_MESSAGE) : err;
+        } finally {
+          set({ waking: false });
+        }
         setToken(res.access_token);
         set({ status: "ready", user: res.user, error: null });
         return;
