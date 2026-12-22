@@ -4,6 +4,8 @@ import * as SecureStore from "expo-secure-store";
 // Backend base URL (the same API the web app uses, i.e. ".../api"), in priority order:
 // 1. A server address saved on this device (Account → Server). Lets an installed
 //    build follow a changing address (e.g. a temporary HTTPS tunnel) without a rebuild.
+//    Both kinds of address work: the API itself (e.g. the Render service, which serves
+//    /health and /v1 at its root) and the nginx front end (which serves it under /api).
 // 2. EXPO_PUBLIC_API_BASE_URL, inlined per build profile (eas.json) — use a stable
 //    HTTPS URL for distributed builds. Not a secret.
 // 3. Development only: the laptop's LAN address that the Expo dev server runs on
@@ -14,11 +16,25 @@ import * as SecureStore from "expo-secure-store";
 const SERVER_KEY = "pulse_server_url";
 let override: string | null = null;
 
-export function normaliseServerUrl(input: string): string {
+/**
+ * Addresses to try for what the user typed, in order: exactly as typed, then with
+ * "/api" added. The hosted API (Render) has no /api prefix, while the nginx front end
+ * puts the API under /api, so always adding "/api" made the hosted API unusable.
+ */
+export function serverUrlCandidates(input: string): string[] {
   let url = input.trim().replace(/\/+$/, "");
-  if (url && !/^https?:\/\//i.test(url)) url = `https://${url}`;
-  if (url && !/\/api$/i.test(url)) url = `${url}/api`;
-  return url;
+  if (!url) return [];
+  if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+  return /\/api$/i.test(url) ? [url] : [url, `${url}/api`];
+}
+
+async function isPulseServer(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${url}/health`, { headers: { Accept: "application/json" } });
+    return res.ok && (await res.json().catch(() => null))?.status === "ok";
+  } catch {
+    return false;
+  }
 }
 
 function resolveApiBaseUrl(): { url: string; source: string } {
@@ -51,15 +67,18 @@ export async function setServerOverride(candidate: string | null): Promise<strin
     await SecureStore.deleteItemAsync(SERVER_KEY);
     return null;
   }
-  const url = normaliseServerUrl(candidate);
-  let ok = false;
-  try {
-    const res = await fetch(`${url}/health`, { headers: { Accept: "application/json" } });
-    ok = res.ok && (await res.json().catch(() => null))?.status === "ok";
-  } catch {
-    ok = false;
+  const candidates = serverUrlCandidates(candidate);
+  let url: string | null = null;
+  for (const c of candidates) {
+    if (await isPulseServer(c)) {
+      url = c;
+      break;
+    }
   }
-  if (!ok) throw new ApiError(0, "server_unreachable", `No Bengaluru Pulse server answered at ${url}.`);
+  if (!url) {
+    const tried = candidates[0] || candidate;
+    throw new ApiError(0, "server_unreachable", `No Bengaluru Pulse server answered at ${tried}. A server that was asleep can take about a minute to wake: try again shortly.`);
+  }
   override = url;
   await SecureStore.setItemAsync(SERVER_KEY, url);
   return url;
