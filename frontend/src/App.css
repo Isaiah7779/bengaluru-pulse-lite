@@ -573,12 +573,12 @@ button.small { min-height: 36px; padding: 6px 16px; }
 .team-index { position: absolute; top: 12px; left: 12px; z-index: 1; padding: 4px 9px; border-radius: 999px; background: rgba(251, 247, 241, 0.16); border: 1px solid rgba(251, 247, 241, 0.35); color: var(--paper); font-size: 11px; font-weight: 600; letter-spacing: 0.14em; backdrop-filter: blur(6px); }
 .team-body { padding: 14px 16px 16px; border-top: 3px solid var(--orange); }
 .about-page .panel p.team-name, .team-name { margin: 0; font: 400 21px/1.2 var(--serif); color: var(--ink); }
-.about-page .panel p.team-dept, .team-dept { margin: 6px 0 0; font-size: 11.5px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--violet); }
+.about-page .panel p.team-dept, .team-dept { margin: 8px 0 0; font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--violet); text-wrap: balance; }
 .about-page .panel p.team-role, .team-role { display: inline-block; margin: 8px 0 0; padding: 3px 9px; border-radius: 999px; background: rgba(244, 119, 53, 0.12); font-size: 10.5px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: #b4501b; }
 .about-page .panel p.team-text, .team-text { margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.5; color: var(--text-2); }
 .team-links { display: flex; gap: 12px; margin: 6px 0 0; font-size: 13px; }
 @media (max-width: 960px) { .team-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } .about-page .panel p.team-name, .team-name { font-size: 18px; } }
-@media (max-width: 560px) { .team-body { padding: 12px 12px 14px; } .about-page .panel p.team-name, .team-name { font-size: 17px; } .about-page .panel p.team-dept, .team-dept { font-size: 10px; letter-spacing: 0.1em; } .about-page .panel p.team-text, .team-text { font-size: 12.5px; } .team-initials { font-size: 52px; } }
+@media (max-width: 560px) { .team-body { padding: 12px 12px 14px; } .about-page .panel p.team-name, .team-name { font-size: 17px; } .about-page .panel p.team-dept, .team-dept { font-size: 11.5px; } .about-page .panel p.team-text, .team-text { font-size: 12.5px; } .team-initials { font-size: 52px; } .about-page .panel p.team-role, .team-role { padding: 3px 8px; font-size: 9.5px; letter-spacing: 0.06em; white-space: nowrap; } }
 @media (max-width: 380px) { .team-body { padding: 12px; } .about-page .panel p.team-name, .team-name { font-size: 16px; } }
 @media (prefers-reduced-motion: reduce) { .team-card, .team-photo img { transition: none; } .team-card:hover { transform: none; } .team-card:hover .team-photo img { transform: none; } }
 .team-empty { margin: 0; padding: 18px; border-radius: var(--radius-sm); border: 1px dashed var(--line-strong); color: var(--muted); }

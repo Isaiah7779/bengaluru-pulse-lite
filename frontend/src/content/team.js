@@ -7,7 +7,7 @@
 //     links: [{ label: "GitHub", href: "https://github.com/..." }] }
 // photo, department, role, contribution and links are optional. A photo path is relative to
 // frontend/public (put the file in public/team/). Without a photo the card shows initials.
-const DEPT = "Dept. of AI & ML";
+const DEPT = "Department of Artificial Intelligence and Machine Learning";
 const ROLE = "Core contributor";
 const ABOUT = "Developer and contributor to Bengaluru Pulse.";
 
