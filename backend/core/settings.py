@@ -106,6 +106,9 @@ class Settings(BaseSettings):
     geocode_timeout_seconds: float = 6.0
     geocode_min_chars: int = 3
     tomtom_search_fallback: bool = True  # TomTom Search when Photon fails (uses the TomTom daily budget)
+    # TomTom Routing when the OSRM server for car/motorcycle cannot be reached. Routes are
+    # labelled as TomTom's in data_sources and warnings; walk and bicycle never fall back.
+    tomtom_route_fallback: bool = True
 
     # -- collector -------------------------------------------------------------
     collector_enabled: bool = False

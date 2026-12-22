@@ -6,6 +6,7 @@ lon,lat order here.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -32,6 +33,7 @@ class OSRMNoRoute(OSRMError):
 # resolver threads) against a server that just failed.
 _DOWN_UNTIL: Dict[str, float] = {}
 BREAKER_SECONDS = 20.0
+RETRY_DELAY_S = 0.5
 
 
 def reset_breakers() -> None:
@@ -42,6 +44,7 @@ class OSRMClient:
     def __init__(self, base_url: str = "http://localhost:5000", timeout: float = 10.0) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.last_error: Optional[str] = None  # low-level cause of the last connection failure
 
     def _trip(self) -> None:
         _DOWN_UNTIL[self.base_url] = time.monotonic() + BREAKER_SECONDS
@@ -51,12 +54,22 @@ class OSRMClient:
             raise OSRMError("Routing engine unavailable (recent connection failure; retrying shortly)")
         url = f"{self.base_url}{path}"
         try:
-            async with async_client(httpx.Timeout(self.timeout, connect=3.0)) as client:
-                response = await client.get(url, params=params)
+            try:
+                async with async_client(httpx.Timeout(self.timeout, connect=3.0)) as client:
+                    response = await client.get(url, params=params)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as first:
+                # One quick retry: a single refused/reset connection is common on shared
+                # free-tier egress and public servers. A second failure trips the breaker.
+                logger.warning("OSRM connect failed (%s: %s); retrying once", type(first).__name__, first)
+                await asyncio.sleep(RETRY_DELAY_S)
+                async with async_client(httpx.Timeout(self.timeout, connect=3.0)) as client:
+                    response = await client.get(url, params=params)
         except httpx.ReadTimeout as exc:
             raise OSRMError("Routing engine timed out") from exc
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.TimeoutException) as exc:
             self._trip()
+            self.last_error = f"{type(exc).__name__}: {exc}"[:200]
+            logger.warning("OSRM unreachable at %s: %s", self.base_url, self.last_error)
             raise OSRMError(f"Routing engine unreachable ({type(exc).__name__})") from exc
         except httpx.HTTPError as exc:
             raise OSRMError(f"Routing engine unreachable ({type(exc).__name__})") from exc

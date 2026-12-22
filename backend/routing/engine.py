@@ -407,6 +407,8 @@ class RoutingEngine:
         def remaining() -> float:
             return deadline - time.monotonic()
 
+        fallback = False
+        primary_error: Optional[OSRMError] = None
         try:
             primary = await asyncio.wait_for(
                 client.route_points([o, d], profile=profile.osrm_profile, alternatives=3, exclude=avoid),
@@ -426,8 +428,22 @@ class RoutingEngine:
                 status_code=422,
             ) from exc
         except OSRMError as exc:
-            raise UpstreamUnavailable(str(exc), code="routing_engine_unavailable") from exc
-        sources.append(DataSourceStatus(name="osrm", status="ok", detail=f"{profile.lua_profile} graph", as_of=now))
+            primary_error = exc
+            primary = await self._tomtom_fallback(profile, o, d, avoid, exc, remaining())
+            fallback = True
+        if fallback:
+            sources.append(DataSourceStatus(name="osrm", status="unavailable", detail=str(primary_error)))
+            sources.append(DataSourceStatus(
+                name="routing_fallback", status="ok",
+                detail=f"TomTom Routing API ({profile.tomtom_travel_mode} mode): routes are TomTom's, not OSRM's",
+                as_of=now,
+            ))
+            warnings.append(
+                "The OpenStreetMap routing server could not be reached, so these routes come from TomTom's routing "
+                "service instead. Fewer alternatives are searched, and turn-by-turn steps are not available."
+            )
+        else:
+            sources.append(DataSourceStatus(name="osrm", status="ok", detail=f"{profile.lua_profile} graph", as_of=now))
 
         snap = [float(w.get("distance") or 0) for w in primary.get("waypoints", [])]
         if any(s > 500 for s in snap):
@@ -445,8 +461,9 @@ class RoutingEngine:
             )
 
         candidates: List[Candidate] = []
+        prefix = "tomtom" if fallback else "osrm"
         for i, raw in enumerate(primary["routes"]):
-            candidates.append(self._candidate(raw, "osrm_primary" if i == 0 else "osrm_alternative"))
+            candidates.append(self._candidate(raw, f"{prefix}_primary" if i == 0 else f"{prefix}_alternative"))
         osrm_primary = candidates[0]
 
         # 3. via-point candidates in parallel ------------------------------------
@@ -485,6 +502,9 @@ class RoutingEngine:
 
         jobs = [(c, "corridor") for c in corridor_waypoints(o[0], o[1], d[0], d[1])[: max(0, self.settings.osrm_corridor_max)]]
         jobs += extra_waypoints(o, d, osrm_primary.coords)[: max(0, self.settings.osrm_extra_candidates_max)]
+        if fallback:
+            jobs = []  # via-routes need the OSRM server, which just failed
+            osrm_requests = 0
         osrm_requests += len(jobs)
         vias = await within(fetch(v, k) for v, k in jobs)
         # Re-route spurred via-routes through the point where they left the road
@@ -530,7 +550,7 @@ class RoutingEngine:
                 for c in legal:
                     c.restricted_m = restricted.used_length_m(c.coords)
                 moto_ok = [c for c in legal if c.restricted_m < RESTRICTED_MIN_M]
-                if not moto_ok:
+                if not moto_ok and not fallback:
                     extra, used = await self._motorcycle_bypass(client, profile, o, d, avoid, osrm_primary, restricted,
                                                                 fetch, within)
                     osrm_requests += used
@@ -638,8 +658,35 @@ class RoutingEngine:
         # 7. rank, classify, explain ----------------------------------------------
         return self._assemble(
             req, profile, kept, reference, depart_at, future, weather, sources, warnings, considered,
-            selection=selection, reference_is_primary=reference is osrm_primary,
+            selection=selection, reference_is_primary=reference is osrm_primary, fallback=fallback,
         )
+
+    async def _tomtom_fallback(self, profile: VehicleProfile, o, d, avoid, error: OSRMError,
+                               remaining_s: float) -> Dict[str, Any]:
+        """Routes from TomTom when the OSRM server is unreachable (car and motorcycle only)."""
+
+        usable = (
+            getattr(self.settings, "tomtom_route_fallback", True)
+            and profile.tomtom_travel_mode is not None
+            and self.tomtom.configured
+            and not avoid
+            and remaining_s > 1.0
+        )
+        if not usable:
+            raise UpstreamUnavailable(str(error), code="routing_engine_unavailable") from error
+        try:
+            routes = await asyncio.wait_for(
+                self.tomtom.route_alternatives(o, d, travel_mode=profile.tomtom_travel_mode, max_alternatives=2),
+                timeout=remaining_s,
+            )
+        except (asyncio.TimeoutError, ProviderError) as exc:
+            logger.warning("TomTom routing fallback failed after OSRM error (%s): %s", error, exc)
+            raise UpstreamUnavailable(
+                f"{error}. The TomTom routing fallback also failed ({exc or type(exc).__name__}).",
+                code="routing_engine_unavailable",
+            ) from exc
+        logger.warning("OSRM unreachable (%s); served %d TomTom fallback route(s)", error, len(routes))
+        return {"code": "Ok", "routes": routes, "waypoints": []}
 
     # ------------------------------------------------------------------
     def _candidate(self, raw: Dict[str, Any], kind: str) -> Candidate:
@@ -1031,7 +1078,8 @@ class RoutingEngine:
 
     # ------------------------------------------------------------------
     def _assemble(self, req, profile, kept, reference, depart_at, future, weather, sources, warnings, considered,
-                  selection: Optional[RouteSelection] = None, reference_is_primary: bool = True) -> RouteResponseV2:
+                  selection: Optional[RouteSelection] = None, reference_is_primary: bool = True,
+                  fallback: bool = False) -> RouteResponseV2:
         traffic_basis = reference.traffic is not None
         basis = reference.traffic.basis if traffic_basis else "free_flow"
 
@@ -1094,7 +1142,8 @@ class RoutingEngine:
         reference_option = next(o for o in options if o.is_reference)
         if not traffic_basis and profile.tomtom_travel_mode:
             warnings.append(
-                "Travel times are OSRM free-flow estimates; actual Bengaluru traffic is usually slower."
+                ("Travel times are TomTom no-traffic estimates" if fallback else "Travel times are OSRM free-flow estimates")
+                + "; actual Bengaluru traffic is usually slower."
             )
         return RouteResponseV2(
             vehicle=req.vehicle,
@@ -1107,6 +1156,9 @@ class RoutingEngine:
             comparison_basis=basis,
             reference_route_id=reference_option.id,
             reference_description=(
+                f"TomTom's fastest route for {profile.vehicle} (used because the OSRM server was unreachable); "
+                "all shortcut/longcut labels are relative to it."
+                if fallback and reference_is_primary else
                 f"OSRM's default route for {profile.vehicle} ({profile.lua_profile}), fastest under free-flow "
                 "conditions; all shortcut/longcut labels are relative to it."
                 if reference_is_primary else
