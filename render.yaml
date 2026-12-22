@@ -64,6 +64,9 @@ services:
       # Optional free-tier TomTom key (developer.tomtom.com). Empty = no live traffic.
       - key: TOMTOM_API_KEY
         sync: false
+      # Optional Claude key for the Ask assistant (assistant/llm.py). Empty = rules-based answers.
+      - key: ANTHROPIC_API_KEY
+        sync: false
       # Optional Firebase project ID (free Spark plan). Empty = built-in sign-in only.
       - key: FIREBASE_PROJECT_ID
         sync: false

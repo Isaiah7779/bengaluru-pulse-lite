@@ -45,3 +45,50 @@ test("shows refusals as plain text and server errors", async () => {
   fireEvent.click(screen.getByRole("button", { name: "What is a shortcut in Pulse?" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Too many assistant questions");
 });
+
+test("labels live traffic answers and lists the data used", async () => {
+  respond(() => [200, {
+    answer: "Current traffic (live observations from TomTom):\n- ITPL Main Road, Whitefield: heavy traffic. 20 km/h against a free-flow speed of 41 km/h (49% of free-flow).",
+    refused: false,
+    intent: "live_traffic",
+    citations: [],
+    data_sources: [{ kind: "live_observation", provider: "TomTom Traffic Flow", label: "ITPL Main Road, Whitefield (for Whitefield)",
+      observed_at: "2026-11-06T05:41:00+00:00", details: { current_speed_kmph: 20 } }],
+    composer: "facts",
+    as_of: "2026-11-06T05:41:00+00:00",
+    disclaimer: "Traffic readings come from TomTom at fixed monitored points on major roads.",
+    latency_ms: 9,
+  }]);
+  render(<AskPage />);
+  fireEvent.click(screen.getByRole("button", { name: "How's traffic in Whitefield?" }));
+  expect(await screen.findByText(/20 km\/h against a free-flow speed of 41 km\/h/)).toBeInTheDocument();
+  expect(screen.getByText(/^Live traffic · data as of/)).toBeInTheDocument();
+  expect(screen.getByText("Current observation")).toBeInTheDocument();
+  expect(screen.queryByText("Sources")).not.toBeInTheDocument();
+});
+
+test("shows an unavailable live answer line by line", async () => {
+  respond(() => [200, {
+    answer: "Current traffic (live observations from TomTom):\n- Whitefield: live traffic data is currently unavailable (TomTom is not configured on this server).",
+    refused: true, refusal_code: "no_live_data", intent: "live_traffic", citations: [], data_sources: [],
+    composer: "facts", disclaimer: "", latency_ms: 3,
+  }]);
+  render(<AskPage />);
+  fireEvent.click(screen.getByRole("button", { name: "How's traffic in Whitefield?" }));
+  expect(await screen.findByText(/live traffic data is currently unavailable/)).toBeInTheDocument();
+  expect(screen.queryByText("Data used")).not.toBeInTheDocument();
+});
+
+test("labels Claude answers and rules fallbacks", async () => {
+  respond(() => [200, { ...ANSWER, answer: "A shortcut is shorter in distance and time. [1]", answer_mode: "ai",
+    model: "claude-opus-5-6", composer: "claude+extractive" }]);
+  render(<AskPage />);
+  fireEvent.click(screen.getByRole("button", { name: "What is a shortcut in Pulse?" }));
+  expect(await screen.findByText("AI answer")).toBeInTheDocument();
+  expect(screen.getByText(/Written by Claude \(claude-opus-5-6\) from 1 retrieved source/)).toBeInTheDocument();
+
+  respond(() => [200, { ...ANSWER, answer_mode: "rules", fallback_reason: "timeout" }]);
+  fireEvent.click(screen.getByRole("button", { name: "What is a shortcut in Pulse?" }));
+  expect(await screen.findByText("Rules-based answer")).toBeInTheDocument();
+  expect(screen.getByText(/the AI model took too long/)).toBeInTheDocument();
+});

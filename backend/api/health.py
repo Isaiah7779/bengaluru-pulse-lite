@@ -71,6 +71,9 @@ async def dependency_report(settings: Settings) -> dict:
             checks["tomtom"] = {"status": "unknown", "error": type(exc).__name__}
     else:
         checks["tomtom"] = {"status": "not_configured"}
+    # Presence of the key only (no call, nothing about the key itself is reported).
+    checks["assistant_ai"] = ({"status": "ok", "model": settings.assistant_llm_model}
+                              if settings.assistant_llm_configured else {"status": "not_configured"})
 
     if checks["database"]["status"] == "ok":
         try:

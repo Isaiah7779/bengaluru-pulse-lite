@@ -437,6 +437,21 @@ class RagQuery(Base):
     latency_ms: Mapped[Optional[float]] = mapped_column(Float)
 
 
+class AssistantLlmUsage(Base):
+    """Daily Claude-call counters for the assistant (assistant/llm.py limits).
+
+    `subject` is "global" or "user:" + a keyed hash of the user id: the counters can enforce a
+    per-user limit without storing who asked (docs/v3/RAG_SAFETY.md §7)."""
+
+    __tablename__ = "assistant_llm_usage"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    subject: Mapped[str] = mapped_column(String(64), primary_key=True)
+    calls: Mapped[int] = mapped_column(Integer, default=0)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class RagEvalRun(Base):
     __tablename__ = "rag_eval_runs"
 

@@ -1,14 +1,91 @@
 import { useState } from "react";
 import { api } from "../api/client";
 
-// V3 assistant: quotes the project documentation with citations. It never computes
-// routes, travel times or traffic; those stay on the Navigate and Traffic pages.
+// V3 assistant (retrieval-augmented generation). Safety and scope checks run first; the
+// backend then retrieves documentation passages or live facts (TomTom readings, the
+// forecast registry, Open-Meteo) and, when Claude is configured on the server, Claude
+// writes the answer from that evidence only. Every number is checked against the sources;
+// if Claude is unavailable or a check fails, the rules-based answer is shown instead.
+// It never computes routes or travel times.
 const EXAMPLES = [
+  "How's traffic in Whitefield?",
   "What is a shortcut in Pulse?",
   "How are community shortcuts verified?",
   "When is a traffic reading considered stale?",
   "Does weather change the ETA?",
 ];
+
+// Labels for the kind of answer (intent) and for each quoted fact.
+const INTENT_LABELS = {
+  live_traffic: "Live traffic",
+  historical_traffic: "Historical traffic",
+  traffic_trend: "Traffic trend",
+  location_comparison: "Traffic comparison",
+  traffic_prediction: "Traffic prediction",
+  weather_impact: "Weather and traffic",
+  knowledge_query: "Documentation",
+};
+const KIND_LABELS = {
+  live_observation: "Current observation",
+  historical_observation: "Historical observation",
+  ml_prediction: "ML prediction",
+  weather_observation: "Weather observation",
+};
+
+// Why a rules-based answer was shown instead of Claude's (fallback_reason), in plain words.
+const FALLBACK_LABELS = {
+  ai_not_configured: "AI answers are not switched on for this server",
+  daily_user_limit: "your AI answers for today are used up",
+  daily_global_limit: "today's AI answer budget is used up",
+  timeout: "the AI model took too long",
+  api_error: "the AI model could not be reached",
+  ungrounded_number: "the AI draft had a number the sources don't contain",
+  unknown_source: "the AI draft cited a source that wasn't retrieved",
+  no_evidence: "there was nothing retrieved to write from",
+};
+
+function AnswerMode({ result }) {
+  if (result.refused) return null;
+  const n = (result.citations?.length || 0) + (result.data_sources?.length || 0);
+  if (result.answer_mode === "ai") {
+    return (
+      <p className="ask-mode ask-mode-ai" data-mode="ai">
+        <span className="ask-badge">AI answer</span> Written by Claude{result.model ? ` (${result.model})` : ""} from{" "}
+        {n} retrieved source{n === 1 ? "" : "s"} · numbers checked against the sources
+      </p>
+    );
+  }
+  const why = FALLBACK_LABELS[result.fallback_reason] || (result.fallback_reason ? "the AI answer was not used" : null);
+  return (
+    <p className="ask-mode" data-mode="rules">
+      <span className="ask-badge ask-badge-rules">Rules-based answer</span> Quoted directly from the sources
+      {why ? ` · ${why}` : ""}
+    </p>
+  );
+}
+
+function formatTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+}
+
+function DataSources({ items }) {
+  if (!items || items.length === 0) return null;
+  return (
+    <>
+      <h3 className="small">Data used</h3>
+      <ul className="ask-sources">
+        {items.map((d, i) => (
+          <li key={i} className="ask-source">
+            <strong>{KIND_LABELS[d.kind] || d.kind}</strong> · {d.provider} · {d.label}
+            {d.observed_at ? <span className="muted small"> · {formatTime(d.observed_at)}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
 
 function Source({ citation }) {
   const [open, setOpen] = useState(false);
@@ -68,11 +145,13 @@ export default function AskPage() {
   return (
     <div className="page">
       <header className="page-head">
-        <p className="eyebrow">Assistant · documentation answers</p>
+        <p className="eyebrow">Assistant · retrieval-augmented answers with sources</p>
         <h2 className="page-title">Ask Pulse</h2>
         <p className="page-lede">
-          Ask how Bengaluru Pulse works: routes, shortcuts, traffic data, forecasts, accounts. Answers quote the project
-          documentation with sources. For live routes and traffic use Navigate and Traffic.
+          Ask about current traffic at Pulse's monitored points, compare areas, or ask how Bengaluru Pulse works: routes,
+          shortcuts, traffic data, forecasts, accounts. Pulse first retrieves live TomTom and weather readings or project
+          documentation, then writes an answer from that evidence only, with sources and observation times. For routes
+          use Navigate.
         </p>
       </header>
 
@@ -90,7 +169,7 @@ export default function AskPage() {
           </label>
           <button className="primary" disabled={busy || !question.trim()}>
             {busy ? <span className="spinner" aria-hidden="true" /> : null}
-            {busy ? "Searching…" : "Ask"}
+            {busy ? "Thinking…" : "Ask"}
           </button>
         </form>
         <div className="ask-examples">
@@ -110,9 +189,18 @@ export default function AskPage() {
 
       {result && (
         <section className="panel" aria-live="polite">
+          {result.intent && INTENT_LABELS[result.intent] ? (
+            <p className="eyebrow" data-intent={result.intent}>
+              {INTENT_LABELS[result.intent]}
+              {result.as_of ? ` · data as of ${formatTime(result.as_of)}` : ""}
+            </p>
+          ) : null}
+          <AnswerMode result={result} />
           {result.refused ? (
             <div className="ask-refusal" data-code={result.refusal_code}>
-              <p>{result.answer}</p>
+              {result.answer.split("\n").map((line, i) => (
+                <p key={i}>{line}</p>
+              ))}
             </div>
           ) : (
             <div className="ask-answer">
@@ -131,6 +219,7 @@ export default function AskPage() {
               </ol>
             </>
           )}
+          <DataSources items={result.data_sources} />
           <p className="muted small">{result.disclaimer}</p>
         </section>
       )}
