@@ -30,7 +30,7 @@ export function ServerSettings() {
       <Text style={styles.muted}>Using: {current || "not set"} ({apiBaseSource()})</Text>
       <TextInput
         style={styles.input}
-        placeholder="e.g. https://<name>.trycloudflare.com"
+        placeholder="e.g. https://bengaluru-pulse-api-v3.onrender.com"
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="url"
